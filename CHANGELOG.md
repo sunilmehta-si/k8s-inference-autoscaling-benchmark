@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-03
+
+Newer pins: the simulator at llm-d-inference-sim v1.2.0 and Prometheus v3.16.0. From v1.1.0 on, a simulated pod
+decodes a little slower, so the datasets under `results/` stay as measured on v1.0.0.
+
 ### Changed
 - The simulator is llm-d-inference-sim v1.2.0, was v1.1.0 (published 10 November, adoptable from 24 November), by the
   OCI index digest the registry returns for the tag, resolved the same way as the one it replaces, which it reproduced
