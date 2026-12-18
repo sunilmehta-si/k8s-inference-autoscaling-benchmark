@@ -1119,3 +1119,19 @@ class PredictiveClusterRamp300FirstTests(unittest.TestCase):
         self.assertTrue(all(g[("predict-concurrency", s)] > g[("hpa-concurrency", s)] for s in (1, 2, 3)))
         self.assertIn("| Goodput (TTFT within the objective) | 89.5% <sub>(89.1%–89.6%)</sub> | 91.9% <sub>(91.8%–92.2%)</sub> "
                       "| +2.4 points | Predictive HPA better in 3, worse in 0 of 3 |", (self.DIR / "README.md").read_text())
+
+
+class PredictiveClusterRamp120FirstTests(unittest.TestCase):
+    DIR = ROOT / "results/predictive-cluster/ramp-120/dispatch-1"
+
+    def test_it_has_both_policies_on_seeds_1_to_3_and_regenerates(self):
+        from inference_autoscaling_bench import compare
+        doc = compare.read(self.DIR)
+        self.assertEqual(sorted((r["policy"], r["seed"]) for r in doc["rows"]),
+                         sorted((p, s) for p in ("hpa-concurrency", "predict-concurrency") for s in (1, 2, 3)))
+        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(doc, report.workloads_link(self.DIR)))
+
+    def test_no_goodput_difference_held(self):
+        text = (self.DIR / "README.md").read_text()
+        self.assertIn("| Goodput (TTFT within the objective) | 86.3% <sub>(81.8%–86.5%)</sub> | 84.6% <sub>(82.3%–86.3%)</sub> "
+                      "| -1.7 points | Predictive HPA better in 1, worse in 2 of 3 |", text)
