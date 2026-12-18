@@ -392,3 +392,60 @@ class NonFiniteTests(unittest.TestCase):
         answers = cluster_answers({"a": 1}, {"a": 1}, concurrency=(3,))
         answers[f.SIGNAL % ("concurrency", f.NAMESPACE)].append(({"pod": "nan-pod"}, "NaN"))
         self.assertEqual(look("http://p:9090", fetch=FakePrometheus(answers)).signals["concurrency"], 3.0)
+
+
+class ProcessTests(unittest.TestCase):
+    """The command as the pod runs it: a real process against a fake Prometheus on a local port, stopped by SIGTERM."""
+
+    def test_it_serves_forecasts_and_stops_on_sigterm(self):
+        import os
+        import re
+        import signal
+        import subprocess
+        import sys
+        import threading
+        import time as _time
+        import urllib.request
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        prometheus_answers = FakePrometheus(cluster_answers({"a": 0}, {"a": 2}, concurrency=(2,)))
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = prometheus_answers(f"http://x{self.path}")
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        prometheus = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=prometheus.serve_forever, daemon=True).start()
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        process = subprocess.Popen(
+            [sys.executable, "-m", "inference_autoscaling_bench", "forecaster", "--prometheus",
+             f"http://127.0.0.1:{prometheus.server_address[1]}", "--period", "0.2", "--port", "0"],
+            cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            banner = process.stderr.readline()
+            port = int(re.search(r"port (\d+)", banner).group(1))
+            deadline = _time.monotonic() + 10
+            page = ""
+            while _time.monotonic() < deadline and "iab_forecast_concurrency" not in page:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as response:
+                    page = response.read().decode()
+                _time.sleep(0.1)
+            self.assertIn("iab_forecast_concurrency", page)
+            process.send_signal(signal.SIGTERM)
+            out, err = process.communicate(timeout=10)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+            prometheus.shutdown()
+            prometheus.server_close()
+        self.assertEqual(process.returncode, 0, err)
+        steps = [line for line in out.splitlines() if line.startswith("{")]
+        self.assertGreaterEqual(len(steps), 2)
