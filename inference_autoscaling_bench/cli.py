@@ -9,7 +9,7 @@ from pathlib import Path
 import json
 import time
 
-from . import __version__, client as load_client, cluster, compare, experiment, report, results, workload as workloads
+from . import __version__, client as load_client, cluster, compare, experiment, forecaster, report, results, workload as workloads
 from .metrics import summarize
 from .policies import SIGNALS, Bounds, Predictive
 from .sim import simulate
@@ -84,6 +84,32 @@ def cmd_client(args) -> int:
     failed = sum(1 for r in outcome if not r.ok)
     print(f"done: {len(outcome) - failed:,} answered, {failed:,} failed", file=sys.stderr, flush=True)
     print(json.dumps({"start_epoch": start_epoch, "results": [r.to_dict() for r in outcome]}, separators=(",", ":")))
+    return 0
+
+
+def cmd_forecaster(args) -> int:
+    """Runs inside the cluster beside the HPA for a predict- policy: publishes each signal scaled by the forecast."""
+    import signal
+    import threading
+
+    controller = forecaster.Controller(args.prometheus, forecaster.Forecaster(args.horizon, args.alpha, args.beta),
+                                       period_s=args.period, namespace=args.namespace)
+    server = forecaster.serve(controller, args.port)
+    loop = threading.Thread(target=controller.run, daemon=True)
+
+    def stop(*_):
+        controller.stop()
+        threading.Thread(target=server.shutdown, daemon=True).start()   # shutdown() waits for serve_forever's own thread
+
+    signal.signal(signal.SIGTERM, stop)
+    print(f"forecasting the arrival rate {args.horizon:g} s ahead every {args.period:g} s from {args.prometheus}; "
+          f"/metrics on port {server.server_address[1]}", file=sys.stderr, flush=True)
+    loop.start()
+    try:
+        server.serve_forever()
+    finally:
+        controller.stop()
+        server.server_close()
     return 0
 
 
@@ -162,6 +188,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--model", default="sim-model")
     p.add_argument("--timeout", type=float, default=600.0)
     p.set_defaults(func=cmd_client)
+
+    p = sub.add_parser("forecaster", help="publish each signal scaled by the rate's forecast, for a predict- policy's HPA "
+                                           "(runs inside the cluster)")
+    p.add_argument("--prometheus", default="http://prometheus.monitoring.svc:9090")
+    p.add_argument("--namespace", default=forecaster.NAMESPACE)
+    p.add_argument("--horizon", type=float, default=45.0, help="seconds ahead: the pod startup, as in the model")
+    p.add_argument("--alpha", type=float, default=0.5)
+    p.add_argument("--beta", type=float, default=0.3)
+    p.add_argument("--period", type=float, default=15.0, help="seconds between looks: the HPA's sync period")
+    p.add_argument("--port", type=int, default=9100)
+    p.set_defaults(func=cmd_forecaster)
 
     p = sub.add_parser("cluster-run", help="one policy and seed on the kind cluster (CI only: needs the kind-iab context)")
     p.add_argument("--policy", required=True, metavar="SPEC")

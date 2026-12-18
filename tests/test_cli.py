@@ -120,3 +120,32 @@ class MatrixTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ForecasterCommandTests(unittest.TestCase):
+    def test_the_defaults_are_the_models(self):
+        from unittest import mock
+        from inference_autoscaling_bench import forecaster
+        from inference_autoscaling_bench.policies import Predictive
+        built = {}
+
+        def capture(controller, port, host="0.0.0.0"):
+            built.update(controller=controller, port=port)
+            raise OSError("stop here")
+
+        with mock.patch.object(forecaster, "serve", capture), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cli.main(["forecaster"]), 1)
+        self.assertIn("stop here", err.getvalue())
+        controller = built["controller"]
+        policy = Predictive("concurrency")
+        self.assertEqual(controller.forecaster.horizon_s, policy.horizon_s)
+        self.assertEqual((controller.forecaster.holt.alpha, controller.forecaster.holt.beta),
+                         (policy.forecaster.alpha, policy.forecaster.beta))
+        self.assertEqual(controller.period_s, 15.0)
+        self.assertEqual(controller.prometheus, "http://prometheus.monitoring.svc:9090")
+        self.assertEqual(built["port"], 9100)
+
+    def test_a_bad_horizon_is_reported(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cli.main(["forecaster", "--horizon", "-5"]), 1)
+        self.assertIn("horizon", err.getvalue())
