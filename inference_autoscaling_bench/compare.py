@@ -18,7 +18,7 @@ from . import report
 from .experiment import run_matrix
 from .policies import Bounds
 from .spec import parse
-from .workload import Workload
+from .workload import Workload, generate
 
 METRICS_LAG_S = 30.0   # scrape interval + rule evaluation interval in deploy/monitoring.yaml
 SCRAPE_S = 15.0        # the scrape interval, which is also the rule evaluation interval, in deploy/monitoring.yaml
@@ -157,6 +157,41 @@ def forecast_led(hpa_rows: list[list], columns: list[str], signal: str, duration
     return sum(1 for r in reads if r[j] > r[i]) / len(reads)
 
 
+def forecast_check(run: dict, workload: Workload) -> dict | None:
+    """What a predict- run's forecaster did: how late it saw the rate (against the run's own trace), how many looks
+    failed, and how often the HPA read a forecast above the signal. None for any other run."""
+    if "forecasts" not in run:
+        return None
+    signal = run["summary"]["policy"].removeprefix("predict-")
+    arrivals = [r.arrival for r in generate(workload, run["summary"]["seed"])]
+    found = rate_delay(run["forecasts"]["rows"], arrivals, workload.duration_s)
+    hpa = run.get("hpa_metrics", {"columns": [], "rows": []})
+    return {"rate_delay_s": found[0] if found else None, "rate_error": round(found[1], 4) if found else None,
+            "failed_looks": run["forecasts"]["failures"], "looks": len(run["forecasts"]["rows"]),
+            "forecast_led": forecast_led(hpa["rows"], hpa["columns"], signal, workload.duration_s)}
+
+
+def forecaster_section(doc: dict) -> list[str]:
+    """The forecaster of every predict- run: empty when there is none."""
+    rows = [r for r in doc["rows"] if r.get("forecast")]
+    if not rows:
+        return []
+    lines = ["### The forecaster on the cluster", "",
+             "How late the forecaster saw the arrival rate (the delay at which the run's own trace, over the same 30 s "
+             "window, best matches the rate it measured through Prometheus, and the mean difference there), its looks, "
+             "and the share of the HPA's reads within the workload in which the forecast was above the signal: the reads "
+             "in which the forecast, not the signal, could have set the count.", "",
+             "| Policy | Seed | Rate seen late by | Mean difference (requests/s) | Looks (failed) | Forecast above the signal |",
+             "|---|---|---|---|---|---|"]
+    for r in rows:
+        f = r["forecast"]
+        delay = "n/a" if f["rate_delay_s"] is None else f"{f['rate_delay_s']} s"
+        error = "n/a" if f["rate_error"] is None else f"{f['rate_error']:.2f}"
+        led = "n/a" if f["forecast_led"] is None else f"{f['forecast_led'] * 100:.0f}% of reads"
+        lines.append(f"| `{r['policy']}` | {r['seed']} | {delay} | {error} | {f['looks']} ({f['failed_looks']}) | {led} |")
+    return lines + [""]
+
+
 def load_cluster_runs(directory: str | Path) -> list[dict]:
     runs = [json.loads(p.read_text()) for p in sorted(Path(directory).glob("**/*.json"))]
     runs = [r for r in runs if r.get("summary", {}).get("source") == "cluster"]
@@ -191,8 +226,12 @@ def build(title: str, workload: Workload, cluster_runs: list[dict]) -> dict:
     rows = []
     for run in sorted(cluster_runs, key=lambda r: (r["summary"]["policy"], r["summary"]["seed"])):
         summary = {k: v for k, v in run["summary"].items() if k not in ("policy", "seed", "source")}
-        rows.append({"policy": run["summary"]["policy"], "seed": run["summary"]["seed"], "config": run["config"],
-                     "cluster": summary, **models(run, workload), "client": run["client"], "events": run["events"]})
+        row = {"policy": run["summary"]["policy"], "seed": run["summary"]["seed"], "config": run["config"],
+               "cluster": summary, **models(run, workload), "client": run["client"], "events": run["events"]}
+        checked = forecast_check(run, workload)
+        if checked is not None:
+            row["forecast"] = checked
+        rows.append(row)
     return {"title": title, "workload": {"name": workload.name, "duration_s": workload.duration_s, "slo_ttft_s": workload.slo_ttft_s},
             "rows": rows}
 
@@ -265,6 +304,7 @@ def markdown(doc: dict) -> str:
         failed = sum(r["client"]["failed"] for r in rows)
         lines += ["", f"Requests the cluster did not answer: {failed:,} of {sum(r['client']['requests'] for r in rows):,}.", ""]
     lines += keda_section(doc)
+    lines += forecaster_section(doc)
     lines += ["### Run by run", "", "| Policy | Seed | Goodput, cluster | Goodput, one queue | Goodput, queue per pod | Goodput, queue per pod, lag "
               "| Goodput, queue per pod, scraped | TTFT p95 (ms), cluster | TTFT p95 (ms), one queue | TTFT p95 (ms), queue per pod "
               "| TTFT p95 (ms), queue per pod, lag | TTFT p95 (ms), queue per pod, scraped | Pods at peak, cluster | Pods at peak, simulation |",

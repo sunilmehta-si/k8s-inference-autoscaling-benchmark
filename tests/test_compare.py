@@ -351,3 +351,33 @@ class ForecastCheckTests(unittest.TestCase):
         self.assertAlmostEqual(compare.forecast_led(rows, columns, "concurrency", 60), 2 / 3)
         self.assertIsNone(compare.forecast_led(rows, ["t", "queue"], "concurrency", 60))
         self.assertIsNone(compare.forecast_led([], columns, "concurrency", 60))
+
+
+class ForecasterSectionTests(unittest.TestCase):
+    def predict_run(self):
+        run = cluster_run("predict-concurrency")
+        arrivals = [r.arrival for r in workload.generate(SMOKE, 1)]
+        run["forecasts"] = {"columns": ["t", "rate", "rate_ahead", "value"], "failures": 1,
+                            "rows": [[float(t), compare.true_rate(arrivals, t - 10), 1.0, 2.0] for t in range(15, 60, 5)]}
+        run["hpa_metrics"] = {"columns": ["t", "concurrency", "forecast_concurrency"],
+                              "rows": [[5.0, 1.0, 2.0], [10.0, 2.0, 1.0], [15.0, 3.0, 4.0], [20.0, 1.0, 0.5]]}
+        return run
+
+    def test_a_predict_row_carries_the_forecasters_check(self):
+        doc = compare.build("t", SMOKE, [self.predict_run(), cluster_run("hpa-concurrency")])
+        checked = {r["policy"]: r.get("forecast") for r in doc["rows"]}
+        self.assertIsNone(checked["hpa-concurrency"])
+        f = checked["predict-concurrency"]
+        self.assertEqual(f["rate_delay_s"], 10)
+        self.assertEqual((f["looks"], f["failed_looks"]), (9, 1))
+        self.assertEqual(f["forecast_led"], 0.5)
+
+    def test_the_section_appears_only_with_a_predict_run(self):
+        with_predict = compare.markdown(compare.build("t", SMOKE, [self.predict_run()]))
+        self.assertIn("### The forecaster on the cluster", with_predict)
+        self.assertIn("| `predict-concurrency` | 1 | 10 s | 0.00 | 9 (1) | 50% of reads |", with_predict)
+        self.assertNotIn("The forecaster on the cluster", compare.markdown(compare.build("t", SMOKE, [cluster_run()])))
+
+    def test_rebuild_keeps_the_check(self):
+        doc = compare.build("t", SMOKE, [self.predict_run()])
+        self.assertEqual(compare.rebuild(doc, SMOKE)["rows"][0]["forecast"], doc["rows"][0]["forecast"])
