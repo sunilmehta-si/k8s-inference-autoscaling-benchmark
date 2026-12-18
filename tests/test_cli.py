@@ -29,6 +29,16 @@ class CommandTests(unittest.TestCase):
             self.assertIn(f"keda-{signal}", out)
             self.assertIn(f"external-{signal}", out)
 
+    def test_bounds_the_hpa_would_refuse_are_refused(self):
+        for argv in (("--min-replicas", "5", "--max-replicas", "3"), ("--min-replicas", "0")):
+            with self.subTest(argv=argv):
+                code, out, err = run_cli("run", SMOKE, "-p", "hpa-queue", *argv)
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("fewest pods", err)
+        code, _, err = run_cli("run", SMOKE, "-p", "hpa-queue:min=40")
+        self.assertEqual(code, 1)
+        self.assertIn("cannot be more than the most (32)", err)
+
     def test_cluster_run_refuses_a_predictive_policy_before_it_touches_a_cluster(self):
         from unittest import mock
         with mock.patch("inference_autoscaling_bench.cluster.run_on_cluster") as run:

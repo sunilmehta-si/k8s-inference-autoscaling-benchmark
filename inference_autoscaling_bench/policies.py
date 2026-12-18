@@ -44,6 +44,14 @@ class Bounds:
     min_replicas: int = 2
     max_replicas: int = 32
 
+    def __post_init__(self):
+        # An HPA refuses a minReplicas of 0 unless the HPAScaleToZero feature gate is on, and a minimum above the
+        # maximum: so does the model, instead of running a pool the bounds do not allow.
+        if self.min_replicas < 1:
+            raise ValueError(f"the fewest pods must be at least 1, not {self.min_replicas}")
+        if self.min_replicas > self.max_replicas:
+            raise ValueError(f"the fewest pods ({self.min_replicas}) cannot be more than the most ({self.max_replicas})")
+
 
 @dataclass(frozen=True)
 class Observation:
