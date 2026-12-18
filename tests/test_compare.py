@@ -266,3 +266,34 @@ class ExternalSetupTests(unittest.TestCase):
         row = dict(doc["rows"][0], policy="external-concurrency")
         self.assertIn("An `external-` run is the HPA reading that same sum from prometheus-adapter",
                       compare.markdown({**doc, "rows": doc["rows"] + [row]}))
+
+
+class PredictCompareTests(unittest.TestCase):
+    def test_a_predict_run_is_simulated_with_its_window_and_a_horizon_of_one_startup(self):
+        from unittest import mock
+        seen = []
+        original = compare.parse
+
+        def spy(text):
+            seen.append(text)
+            return original(text)
+
+        with mock.patch.object(compare, "parse", spy):
+            compare.simulate_like(cluster_run("predict-concurrency", startup=20.0), SMOKE, pod_queues=True, scrape_s=15)
+        self.assertEqual(seen, ["predict-concurrency:startup=20,down=300,route=pod,scrape=15"])
+        self.assertEqual(spec.parse(seen[0]).make().horizon_s, 20.0)
+
+    def test_the_predictive_hpa_is_set_against_the_hpa_on_the_same_signal(self):
+        rows = [keda_row(f"{path}-concurrency", seed, goodput=g) for path, goodputs in
+                (("hpa", (0.90, 0.92, 0.94)), ("predict", (0.95, 0.96, 0.93))) for seed, g in zip((1, 2, 3), goodputs)]
+        text = "\n".join(compare.keda_section({"rows": rows}))
+        self.assertEqual(re.findall(r"^### (.+)$", text, re.M), ["The predictive HPA against the HPA, on the cluster"])
+        self.assertIn("| Metric | HPA | Predictive HPA | Predictive HPA minus HPA | Seed by seed |", text)
+        self.assertIn("Predictive HPA better in 2, worse in 1 of 3 |", text)
+
+    def test_the_setup_says_what_a_predict_run_is_only_when_there_is_one(self):
+        with_predict = compare.markdown(compare.build("t", SMOKE, [cluster_run("predict-concurrency")]))
+        without = compare.markdown(compare.build("t", SMOKE, [cluster_run("hpa-concurrency")]))
+        self.assertIn("A `predict-` run is the HPA on the signal with a second, external metric beside it", with_predict)
+        self.assertNotIn("A `predict-` run", without)
+        self.assertIn("scale-down window 300 s", with_predict)

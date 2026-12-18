@@ -39,9 +39,9 @@ COMPARED = [
 
 
 def autoscaled(policy: str) -> bool:
-    """Whether a policy has an autoscaler, and so a scale-down window: the HPA's on a pods or an external metric, or the
-    one KEDA creates."""
-    return policy.startswith(("hpa-", "keda-", "external-"))
+    """Whether a policy has an autoscaler, and so a scale-down window: the HPA's on a pods or an external metric, the
+    one KEDA creates, or the predictive HPA with the forecast beside the signal."""
+    return policy.startswith(("hpa-", "keda-", "external-", "predict-"))
 
 
 # Which way is better for the metrics that have one: +1 higher, -1 lower. The others (pods, scaling events) are reported
@@ -50,12 +50,14 @@ BETTER = {"goodput": 1, "ttft_p50_ms": -1, "ttft_p95_ms": -1, "ttft_p99_ms": -1,
 
 
 # The ways a signal can reach the autoscaler, as policy prefixes, with the names the report gives them.
-PATHS = {"hpa": "HPA", "keda": "KEDA", "external": "External HPA"}
+PATHS = {"hpa": "HPA", "keda": "KEDA", "external": "External HPA", "predict": "Predictive HPA"}
 # Which paths a report sets against which: KEDA and the external HPA each against the HPA, then KEDA against the
 # external HPA, which share the controller's arithmetic and differ only in who serves the sum.
-MATCHUPS = (("keda", "hpa"), ("external", "hpa"), ("keda", "external"))
+# The predictive HPA is set against the HPA on the same signal: the same controller, with the forecast beside it.
+MATCHUPS = (("keda", "hpa"), ("external", "hpa"), ("keda", "external"), ("predict", "hpa"))
 MATCHUP_TITLE = {("keda", "hpa"): "KEDA against the HPA", ("external", "hpa"): "The external HPA against the HPA",
-                 ("keda", "external"): "KEDA against the external HPA"}
+                 ("keda", "external"): "KEDA against the external HPA",
+                 ("predict", "hpa"): "The predictive HPA against the HPA"}
 MATCHUP_SETUP = {
     ("keda", "hpa"): "the HPA reading a pods metric through prometheus-adapter, and the HPA KEDA creates reading the sum "
                      "over the pods as an external metric",
@@ -63,6 +65,8 @@ MATCHUP_SETUP = {
                          "pods as an external metric from the same adapter",
     ("keda", "external"): "the HPA reading the sum over the pods as an external metric from prometheus-adapter, and the "
                           "HPA KEDA creates reading the same sum from KEDA",
+    ("predict", "hpa"): "the HPA reading a pods metric through prometheus-adapter, and the same HPA reading the "
+                        "forecaster's scaled signal beside it and asking for the larger",
 }
 
 
@@ -196,7 +200,13 @@ def markdown(doc: dict) -> str:
                 if any(r["policy"].startswith("keda-") for r in doc["rows"]) else "")
              + (" An `external-` run is the HPA reading that same sum from prometheus-adapter as an external metric: "
                 "KEDA's arithmetic on the adapter's path, with the same simulation as a `keda-` run."
-                if any(r["policy"].startswith("external-") for r in doc["rows"]) else ""), ""]
+                if any(r["policy"].startswith("external-") for r in doc["rows"]) else "")
+             + (" A `predict-` run is the HPA on the signal with a second, external metric beside it: the forecaster's "
+                "pod forecasts the arrival rate one pod startup ahead from what Prometheus holds and publishes the "
+                "signal's sum scaled by the forecast growth, Prometheus scrapes it and prometheus-adapter serves it; the "
+                "HPA asks for the larger of the two. Its simulation is the model's predictive policy with the same "
+                "horizon, which computes the forecast at each sync from the same signal it acts on."
+                if any(r["policy"].startswith("predict-") for r in doc["rows"]) else ""), ""]
     for policy in policies:
         rows = [r for r in doc["rows"] if r["policy"] == policy]
         cfg = rows[0]["config"]
