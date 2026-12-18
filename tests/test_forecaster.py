@@ -288,7 +288,8 @@ class ControllerTests(unittest.TestCase):
         import io
         from inference_autoscaling_bench.forecaster import Controller, Forecaster
         log = io.StringIO()
-        return Controller("http://p:9090", Forecaster(horizon_s=45), fetch=prometheus, clock=clock, log=log), log
+        return Controller("http://p:9090", Forecaster(horizon_s=45), fetch=prometheus, clock=clock, log=log,
+                          wall=lambda: 1_800_000_000.0 + clock.t), log
 
     def test_a_tick_looks_steps_and_logs_a_json_line(self):
         import json
@@ -303,6 +304,7 @@ class ControllerTests(unittest.TestCase):
         self.assertAlmostEqual(step.rate, 96 / 15)
         lines = [json.loads(line) for line in log.getvalue().splitlines()]
         self.assertEqual([line["t"] for line in lines], [0, 15])
+        self.assertEqual([line["epoch"] for line in lines], [1_800_001_000.0, 1_800_001_015.0])
         self.assertIn("iab_forecast_concurrency", controller.metrics())
         self.assertIn("iab_forecast_looks_total 2", controller.metrics())
 

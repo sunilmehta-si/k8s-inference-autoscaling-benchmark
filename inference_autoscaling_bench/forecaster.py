@@ -194,15 +194,16 @@ def exposition(step: Step | None, looks: int, failures: int) -> str:
 
 class Controller:
     """Looks at the pods every `period_s` seconds, steps the forecaster, keeps the latest step for /metrics and logs
-    every step as one JSON line, so a run's forecasts can be read back afterwards. A look that fails is counted and
+    every step as one JSON line with the wall-clock time, so a run's forecasts can be read back afterwards. A look that fails is counted and
     skipped; the previous step's values stay published until the next look succeeds."""
 
     def __init__(self, prometheus: str, forecaster: Forecaster, period_s: float = 15.0, namespace: str = NAMESPACE,
-                 fetch: Fetch = http_get, clock: Callable[[], float] = time.monotonic, log: TextIO = sys.stdout):
+                 fetch: Fetch = http_get, clock: Callable[[], float] = time.monotonic, log: TextIO = sys.stdout,
+                 wall: Callable[[], float] = time.time):
         if period_s <= 0:
             raise ValueError("the period must be positive")
         self.prometheus, self.forecaster, self.period_s, self.namespace = prometheus, forecaster, period_s, namespace
-        self.fetch, self.clock, self.log = fetch, clock, log
+        self.fetch, self.clock, self.log, self.wall = fetch, clock, log, wall
         self.started = clock()
         self.latest: Step | None = None
         self.looks = self.failures = 0
@@ -216,12 +217,14 @@ class Controller:
         except RuntimeError as err:
             with self.lock:
                 self.failures += 1
-            print(json.dumps({"t": round(t, 3), "error": str(err)[:300]}), file=self.log, flush=True)
+            print(json.dumps({"t": round(t, 3), "epoch": round(self.wall(), 3), "error": str(err)[:300]}), file=self.log,
+                  flush=True)
             return None
         step = self.forecaster.step(t, seen)
         with self.lock:
             self.latest, self.looks = step, self.looks + 1
-        print(json.dumps(step.to_dict()), file=self.log, flush=True)
+        # The wall-clock time beside the controller's own, so a run can line the forecasts up with its requests.
+        print(json.dumps({**step.to_dict(), "epoch": round(self.wall(), 3)}), file=self.log, flush=True)
         return step
 
     def metrics(self) -> str:
