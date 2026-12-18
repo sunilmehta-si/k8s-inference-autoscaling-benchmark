@@ -14,11 +14,15 @@ own; a pod that is gone is left out, since what it finished after the last look 
 from __future__ import annotations
 
 import json
+import sys
+import threading
+import time
 import urllib.parse
 import urllib.request
 from collections import deque
 from dataclasses import dataclass
-from typing import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Callable, TextIO
 
 from .forecast import Holt
 from .policies import scaled
@@ -186,3 +190,75 @@ def exposition(step: Step | None, looks: int, failures: int) -> str:
     metric("iab_forecast_looks_total", "counter", "looks at the pods taken", looks)
     metric("iab_forecast_failures_total", "counter", "looks that failed and were skipped", failures)
     return "\n".join(lines) + "\n"
+
+
+class Controller:
+    """Looks at the pods every `period_s` seconds, steps the forecaster, keeps the latest step for /metrics and logs
+    every step as one JSON line, so a run's forecasts can be read back afterwards. A look that fails is counted and
+    skipped; the previous step's values stay published until the next look succeeds."""
+
+    def __init__(self, prometheus: str, forecaster: Forecaster, period_s: float = 15.0, namespace: str = NAMESPACE,
+                 fetch: Fetch = http_get, clock: Callable[[], float] = time.monotonic, log: TextIO = sys.stdout):
+        if period_s <= 0:
+            raise ValueError("the period must be positive")
+        self.prometheus, self.forecaster, self.period_s, self.namespace = prometheus, forecaster, period_s, namespace
+        self.fetch, self.clock, self.log = fetch, clock, log
+        self.started = clock()
+        self.latest: Step | None = None
+        self.looks = self.failures = 0
+        self.lock = threading.Lock()
+        self._stop = threading.Event()
+
+    def tick(self) -> Step | None:
+        t = self.clock() - self.started
+        try:
+            seen = look(self.prometheus, self.namespace, self.fetch)
+        except RuntimeError as err:
+            with self.lock:
+                self.failures += 1
+            print(json.dumps({"t": round(t, 3), "error": str(err)[:300]}), file=self.log, flush=True)
+            return None
+        step = self.forecaster.step(t, seen)
+        with self.lock:
+            self.latest, self.looks = step, self.looks + 1
+        print(json.dumps(step.to_dict()), file=self.log, flush=True)
+        return step
+
+    def metrics(self) -> str:
+        with self.lock:
+            return exposition(self.latest, self.looks, self.failures)
+
+    def run(self) -> None:
+        """Tick every period until stopped, on the period's own schedule rather than period after each tick."""
+        next_at = self.clock()
+        while not self._stop.is_set():
+            self.tick()
+            next_at += self.period_s
+            self._stop.wait(max(0.0, next_at - self.clock()))
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def serve(controller: Controller, port: int, host: str = "0.0.0.0") -> ThreadingHTTPServer:   # noqa: S104 - a pod
+    """The /metrics page Prometheus scrapes and a /healthz for the probes, on a server the caller runs."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the standard library's name
+            if self.path == "/metrics":
+                body, kind = controller.metrics().encode(), "text/plain; version=0.0.4"
+            elif self.path == "/healthz":
+                body, kind = b"ok\n", "text/plain"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):   # the step log is the controller's output; requests are not
+            pass
+
+    return ThreadingHTTPServer((host, port), Handler)

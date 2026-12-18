@@ -273,3 +273,103 @@ class ExpositionTests(unittest.TestCase):
             if not line.startswith("#"):
                 self.assertRegex(line, r"^[a-z_]+ -?[0-9.e+]+$")
         self.assertTrue(text.endswith("\n"))
+
+
+class Clock:
+    def __init__(self, t=1000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class ControllerTests(unittest.TestCase):
+    def controller(self, prometheus, clock):
+        import io
+        from inference_autoscaling_bench.forecaster import Controller, Forecaster
+        log = io.StringIO()
+        return Controller("http://p:9090", Forecaster(horizon_s=45), fetch=prometheus, clock=clock, log=log), log
+
+    def test_a_tick_looks_steps_and_logs_a_json_line(self):
+        import json
+        clock = Clock()
+        prometheus = FakePrometheus(cluster_answers({"a": 0}, {"a": 0}))
+        controller, log = self.controller(prometheus, clock)
+        controller.tick()
+        clock.t += 15
+        prometheus.answers = cluster_answers({"a": 90}, {"a": 6}, concurrency=(6,))
+        step = controller.tick()
+        self.assertEqual(step.t, 15)
+        self.assertAlmostEqual(step.rate, 96 / 15)
+        lines = [json.loads(line) for line in log.getvalue().splitlines()]
+        self.assertEqual([line["t"] for line in lines], [0, 15])
+        self.assertIn("iab_forecast_concurrency", controller.metrics())
+        self.assertIn("iab_forecast_looks_total 2", controller.metrics())
+
+    def test_a_failed_look_is_counted_and_the_last_values_stay(self):
+        clock = Clock()
+        prometheus = FakePrometheus(cluster_answers({"a": 0}, {"a": 0}, concurrency=(1,)))
+        controller, log = self.controller(prometheus, clock)
+        controller.tick()
+        before = controller.latest
+
+        def refuse(url):
+            raise OSError("down")
+
+        controller.fetch = refuse
+        clock.t += 15
+        self.assertIsNone(controller.tick())
+        self.assertIs(controller.latest, before)
+        self.assertIn("iab_forecast_failures_total 1", controller.metrics())
+        self.assertIn('"error"', log.getvalue().splitlines()[-1])
+
+    def test_the_period_must_be_positive(self):
+        from inference_autoscaling_bench.forecaster import Controller, Forecaster
+        with self.assertRaises(ValueError):
+            Controller("http://p:9090", Forecaster(), period_s=0)
+
+    def test_run_ticks_on_its_own_schedule_until_stopped(self):
+        import io
+        import threading
+        from inference_autoscaling_bench.forecaster import Controller, Forecaster
+        ticks = []
+
+        class Counting(Controller):
+            def tick(self):
+                ticks.append(1)
+                if len(ticks) == 3:
+                    self.stop()
+
+        controller = Counting("http://p:9090", Forecaster(), period_s=0.01, log=io.StringIO())
+        thread = threading.Thread(target=controller.run)
+        thread.start()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(ticks), 3)
+
+
+class ServeTests(unittest.TestCase):
+    def test_metrics_and_healthz_over_http(self):
+        import io
+        import threading
+        import urllib.error
+        import urllib.request
+        from inference_autoscaling_bench.forecaster import Controller, Forecaster, serve
+        controller = Controller("http://p:9090", Forecaster(), fetch=FakePrometheus({}), log=io.StringIO())
+        server = serve(controller, 0, host="127.0.0.1")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            with urllib.request.urlopen(base + "/metrics", timeout=5) as response:
+                self.assertIn("text/plain", response.headers["Content-Type"])
+                self.assertIn(b"iab_forecast_looks_total 0", response.read())
+            with urllib.request.urlopen(base + "/healthz", timeout=5) as response:
+                self.assertEqual(response.read(), b"ok\n")
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(base + "/nothing", timeout=5)
+            self.assertEqual(caught.exception.code, 404)
+            caught.exception.close()
+        finally:
+            server.shutdown()
+            server.server_close()
