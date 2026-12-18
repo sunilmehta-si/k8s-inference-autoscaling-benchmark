@@ -2,8 +2,10 @@
 
 The simulation compares autoscaling settings on a model. The cluster stage runs the same policies, on the same seeded
 traces, on a real Kubernetes control plane, so the model can be checked against something that is not the model.
-It runs `static-N`, `hpa-`, `keda-` and `external-` policies. A `predict-` policy is modelled only: no controller on the
-cluster forecasts, and `iab cluster-run` refuses one before it touches a cluster.
+It runs `static-N`, `hpa-`, `keda-`, `external-` and `predict-` policies. Of the predictive ones it runs
+`predict-concurrency`, `predict-queue` and `predict-utilization`, with the model's defaults (a forecast one pod startup
+ahead, alpha 0.5, beta 0.3, never fewer pods than the HPA): the cluster has no request-rate metric to scale on, and
+`iab cluster-run` refuses any other before it touches a cluster.
 
 ## What runs
 

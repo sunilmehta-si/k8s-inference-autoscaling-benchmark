@@ -29,12 +29,24 @@ class CommandTests(unittest.TestCase):
             self.assertIn(f"keda-{signal}", out)
             self.assertIn(f"external-{signal}", out)
 
-    def test_cluster_run_refuses_a_predictive_policy_before_it_touches_a_cluster(self):
+    def test_cluster_run_refuses_a_predictive_policy_the_cluster_does_not_run_before_it_touches_a_cluster(self):
         from unittest import mock
-        with mock.patch("inference_autoscaling_bench.cluster.run_on_cluster") as run:
-            code, _, err = run_cli("cluster-run", "--policy", "ahead=predict-concurrency", "--workload", SMOKE, "--out", "/nonexistent")
-        self.assertIn("modelled only", str(code))
-        run.assert_not_called()
+        for text in ("ahead=predict-concurrency", "predict-rps", "predict-queue:horizon=90", "predict-concurrency:floor=none"):
+            with self.subTest(policy=text), mock.patch("inference_autoscaling_bench.cluster.run_on_cluster") as run:
+                code, _, err = run_cli("cluster-run", "--policy", text, "--workload", SMOKE, "--out", "/nonexistent")
+                self.assertIn("the cluster runs predict-{concurrency,queue,utilization} with the model's defaults", str(code))
+                run.assert_not_called()
+
+    def test_cluster_run_takes_a_predictive_policy_on_a_cluster_signal(self):
+        from unittest import mock
+        document = {"summary": {"goodput": 0.9, "ttft_p95_ms": 900.0, "replica_seconds": 100.0, "peak_replicas": 4}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("inference_autoscaling_bench.cluster.run_on_cluster", return_value=document) as run:
+            code, out, _ = run_cli("cluster-run", "--policy", "predict-concurrency", "--workload", SMOKE, "--out",
+                                   str(Path(tmp) / "run.json"))
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.args[0].label, "predict-concurrency")
+        self.assertIn("predict-concurrency seed 1: goodput 90.0%", out)
 
     def test_the_readmes_predictive_quick_start_runs(self):
         code, out, _ = run_cli("run", str(ROOT / "workloads/ramp-300.json"), "-p", "hpa-concurrency", "-p", "predict-concurrency")
@@ -42,10 +54,10 @@ class CommandTests(unittest.TestCase):
         self.assertIn("predict-concurrency: ", out)
         self.assertIn("iab run workloads/ramp-300.json -p hpa-concurrency -p predict-concurrency", (ROOT / "README.md").read_text())
 
-    def test_the_cluster_docs_say_a_predictive_policy_is_modelled_only(self):
+    def test_the_cluster_docs_say_which_predictive_policies_the_cluster_runs(self):
         docs = " ".join((ROOT / "docs" / "cluster.md").read_text().split())
-        self.assertIn("A `predict-` policy is modelled only", docs)
-        self.assertIn("`iab cluster-run` refuses one before it touches a cluster", docs)
+        self.assertIn("`predict-concurrency`, `predict-queue` and `predict-utilization`, with the model's defaults", docs)
+        self.assertIn("`iab cluster-run` refuses any other before it touches a cluster", docs)
 
     def test_policies_lists_predict_on_every_signal_and_its_options(self):
         code, out, _ = run_cli("policies")

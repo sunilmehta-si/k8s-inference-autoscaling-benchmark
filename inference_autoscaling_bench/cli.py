@@ -115,8 +115,13 @@ def cmd_forecaster(args) -> int:
 
 def cmd_cluster_run(args) -> int:
     spec = _specs([args.policy])[0]
-    if isinstance(spec.make(), Predictive):
-        raise SystemExit("iab: a predictive policy is modelled only; the cluster runs static-N, hpa-, keda- and external- policies")
+    policy = spec.make()
+    if isinstance(policy, Predictive) and (policy.signal not in forecaster.CLUSTER_SIGNALS
+                                           or args.policy != f"predict-{policy.signal}"):
+        # The cluster's forecaster has the model's defaults and the HPA's own targets; a label or an option would name a
+        # policy the cluster does not run, and there is no request-rate metric to scale on.
+        raise SystemExit(f"iab: the cluster runs predict-{{{','.join(forecaster.CLUSTER_SIGNALS)}}} with the model's "
+                         f"defaults, not {args.policy!r}")
     w = workloads.load(args.workload)
     document = cluster.run_on_cluster(spec, w, args.seed, Path(args.workload), image=args.image)
     cluster.write(args.out, document)
