@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from inference_autoscaling_bench.policies import Bounds, Hpa, Observation, Predictive, Static
+from inference_autoscaling_bench.policies import Bounds, Hpa, Observation, Predictive, Static, scaled
 
 BOUNDS = Bounds(min_replicas=2, max_replicas=32)
 
@@ -293,3 +293,22 @@ class NoReadyPodTests(unittest.TestCase):
         p.decide(obs(now=30.0, ready=0, pending=2, arrival_rate=6.0), BOUNDS)
         self.assertEqual(p.forecaster.at, 30.0)
         self.assertGreater(p.forecaster.trend, 0)
+
+
+class ScaledTests(unittest.TestCase):
+    def test_the_metric_grows_with_the_rate(self):
+        self.assertAlmostEqual(scaled(30.0, 10.0, 15.0), 45.0)
+
+    def test_a_falling_rate_shrinks_it(self):
+        self.assertAlmostEqual(scaled(30.0, 10.0, 5.0), 15.0)
+
+    def test_nothing_arriving_gives_nothing_to_scale_by(self):
+        self.assertIsNone(scaled(30.0, 0.0, 5.0))
+
+    def test_the_policy_asks_for_what_the_scaled_metric_needs(self):
+        policy = Predictive("concurrency", horizon_s=45)
+        obs = Observation(now=15, ready=4, pending=0, running=24, queued=12, slots=8, arrival_rate=10.0)
+        policy.forecaster.update(0, 5.0)
+        policy.forecaster.update(15, 10.0)
+        ahead = scaled(36.0, 10.0, policy.forecaster.forecast(45))
+        self.assertEqual(policy.predict(obs), math.ceil(ahead / 6.0))

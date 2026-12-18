@@ -155,6 +155,16 @@ class Hpa(Policy):
         return max(bounds.min_replicas, min(bounds.max_replicas, result))
 
 
+def scaled(metric: float, rate: float, rate_ahead: float) -> float | None:
+    """The metric as it will be when the arrival rate is `rate_ahead` instead of `rate`: by Little's law requests in the
+    system, and the busy slots and the queue that hold them, grow with the arrival rate while the time a request spends
+    there holds. None when nothing is arriving, so there is no growth to scale by. The forecasting controller on the
+    cluster publishes the same number, so the model and the cluster share this arithmetic."""
+    if rate <= 0:
+        return None
+    return metric * rate_ahead / rate
+
+
 class Predictive(Hpa):
     def __init__(self, signal: str, horizon_s: float = 45.0, alpha: float = 0.5, beta: float = 0.3,
                  floor: bool = True, name: str | None = None, **hpa):
@@ -181,10 +191,10 @@ class Predictive(Hpa):
     def predict(self, obs: Observation) -> int | None:
         """The pods the metric forecast `horizon_s` ahead needs at the target (the current count when that is within the
         tolerance), or None when nothing is arriving, so there is no growth to scale by."""
-        if obs.arrival_rate <= 0:
+        ahead = scaled(self.metric(obs), obs.arrival_rate, self.forecaster.forecast(self.horizon_s))
+        if ahead is None:
             return None
-        growth = self.forecaster.forecast(self.horizon_s) / obs.arrival_rate
-        needed = self.metric(obs) * growth / self.target
+        needed = ahead / self.target
         current = obs.ready + obs.pending
         if current and abs(needed / current - 1) <= self.tolerance:
             return current
