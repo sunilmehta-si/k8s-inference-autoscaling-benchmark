@@ -395,3 +395,46 @@ class ForecastPathTests(unittest.TestCase):
             self.assertIn(f"forecast_{signal}", resources)
             self.assertIn(f"{signal}_sum", resources)
         self.assertNotIn("*", resources)
+
+
+class PredictHpaTests(unittest.TestCase):
+    def test_every_signal_on_the_cluster_has_a_predictive_hpa(self):
+        from inference_autoscaling_bench.forecaster import CLUSTER_SIGNALS
+        self.assertEqual(sorted(p.stem for p in (DEPLOY / "hpa-predict").glob("*.yaml")), sorted(CLUSTER_SIGNALS))
+
+    def test_it_reads_the_signal_and_its_forecast_at_the_hpas_target(self):
+        for path in (DEPLOY / "hpa-predict").glob("*.yaml"):
+            text = path.read_text()
+            hpa = (DEPLOY / "hpa" / path.name).read_text()
+            with self.subTest(signal=path.stem):
+                self.assertEqual(re.findall(r"metric: \{name: (\w+)\}", text), [path.stem, f"forecast_{path.stem}"])
+                target = re.search(r"averageValue: (\"?[\w.]+\"?)", hpa).group(1)
+                self.assertEqual(re.findall(r"averageValue: (\"?[\w.]+\"?)", text), [target, target])
+                self.assertIn("type: Pods", text)
+                self.assertIn("type: External", text)
+
+    def test_it_has_the_hpas_bounds_window_and_name(self):
+        for path in (DEPLOY / "hpa-predict").glob("*.yaml"):
+            text = path.read_text()
+            hpa = (DEPLOY / "hpa" / path.name).read_text()
+            with self.subTest(signal=path.stem):
+                for line in ("minReplicas: ${MIN_REPLICAS}", "maxReplicas: ${MAX_REPLICAS}",
+                             "scaleDown: {stabilizationWindowSeconds: ${DOWN_WINDOW_S}}", "name: sim\n"):
+                    self.assertIn(line, text)
+                    self.assertIn(line, hpa)
+
+    def test_the_script_substitutes_what_the_manifests_use_with_the_hpas_defaults(self):
+        used = set()
+        for path in (DEPLOY / "hpa-predict").glob("*.yaml"):
+            used |= set(re.findall(r"\$\{([A-Z_]+)\}", path.read_text()))
+        script = (SCRIPTS / "apply-predict.sh").read_text()
+        listed = set(re.findall(r"\$\{([A-Z_]+)\}", re.search(r"envsubst '([^']*)'", script).group(1)))
+        self.assertEqual(used, listed)
+        defaults = re.search(r"export (MIN_REPLICAS=.*)", script).group(1)
+        self.assertEqual(defaults, re.search(r"export (MIN_REPLICAS=.*)", (SCRIPTS / "apply-hpa.sh").read_text()).group(1))
+
+    def test_the_script_deploys_the_forecaster_and_refuses_a_cluster_with_keda(self):
+        script = (SCRIPTS / "apply-predict.sh").read_text()
+        self.assertIn("scripts/deploy-forecaster.sh", script)
+        self.assertIn("kubectl get namespace keda", script)
+        self.assertIn("deploy/adapter-external.yaml", script)
