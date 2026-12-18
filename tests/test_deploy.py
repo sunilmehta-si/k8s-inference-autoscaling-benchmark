@@ -290,9 +290,10 @@ class AdapterExternalTests(unittest.TestCase):
         recorded = set(re.findall(r"record: iab_(\w+)", monitoring))
         self.assertEqual(set(re.search(r'iab_\(([a-z|]+)\)', rules).group(1).split("|")), recorded)
 
-    def test_the_hpa_may_read_exactly_the_three_sums(self):
+    def test_the_hpa_may_read_exactly_the_three_sums_and_the_three_forecasts(self):
         text = (DEPLOY / "adapter-external.yaml").read_text()
-        self.assertIn("resources: [concurrency_sum, queue_sum, utilization_sum]", text)
+        self.assertIn("resources: [concurrency_sum, queue_sum, utilization_sum, forecast_concurrency, forecast_queue, "
+                      "forecast_utilization]", text)
         self.assertIn("verbs: [get, list]", text)
         self.assertNotRegex(text, r"(verbs|resources|apiGroups):\s*\[?\s*[\"']?\*")
 
@@ -368,3 +369,29 @@ class ForecasterManifestTests(unittest.TestCase):
 
     def test_the_horizon_defaults_to_the_pod_startup(self):
         self.assertIn('HORIZON_S="${HORIZON_S:-${STARTUP_S:-45}}"', (SCRIPTS / "deploy-forecaster.sh").read_text())
+
+
+class ForecastPathTests(unittest.TestCase):
+    def test_prometheus_scrapes_the_forecaster_on_its_port(self):
+        monitoring = (DEPLOY / "monitoring.yaml").read_text()
+        job = monitoring[monitoring.index("job_name: forecaster"):]
+        self.assertIn("regex: forecaster, action: keep", job)
+        self.assertIn('regex: "9100", action: keep', job)
+        self.assertIn("app: forecaster", (DEPLOY / "forecaster.yaml").read_text())
+
+    def test_the_adapter_serves_each_forecast_the_controller_publishes(self):
+        from inference_autoscaling_bench.forecaster import CLUSTER_SIGNALS, Step, exposition
+        monitoring = (DEPLOY / "monitoring.yaml").read_text()
+        served = set(re.search(r'iab_forecast_\(([a-z|]+)\)', monitoring).group(1).split("|"))
+        self.assertEqual(served, set(CLUSTER_SIGNALS))
+        published = exposition(Step(0, 1.0, 1.0, {s: 1.0 for s in CLUSTER_SIGNALS}), 1, 0)
+        for signal in CLUSTER_SIGNALS:
+            self.assertIn(f"\niab_forecast_{signal} ", "\n" + published)
+
+    def test_the_hpa_may_read_each_forecast_and_nothing_wider(self):
+        text = (DEPLOY / "adapter-external.yaml").read_text()
+        resources = re.search(r"resources: \[([^\]]*)\]", text).group(1).replace(" ", "").split(",")
+        for signal in ("concurrency", "queue", "utilization"):
+            self.assertIn(f"forecast_{signal}", resources)
+            self.assertIn(f"{signal}_sum", resources)
+        self.assertNotIn("*", resources)
