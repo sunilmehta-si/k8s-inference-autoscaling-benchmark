@@ -142,7 +142,8 @@ an autoscaler it waits until the autoscaler can read the signal before the first
 autoscaler and not how long the metrics path took to warm up.
 
 The same command runs KEDA with `-f 'policies=["hpa-queue","keda-queue"]'`: each `keda-` run installs KEDA on its own
-cluster first.
+cluster first. The predictive HPA runs beside the HPA it extends with `-f 'policies=["hpa-concurrency","predict-concurrency"]'`;
+each `predict-` run deploys its own forecaster.
 
 A pull request that touches the runner replays the one-minute `smoke` workload through one policy, so the runner is
 proven by the change that could break it.
@@ -157,6 +158,9 @@ proven by the change that could break it.
   requested against the tokens the server counted.
 - `timeline`, `events`, `sampling`: the pods that existed, were ready, were starting, and the running and waiting requests,
   sampled every 5 s, and every change in the autoscaler's replica count.
+- `forecasts`, `hpa_metrics` (a `predict-` run only): each look the forecaster took (the rate it measured, the rate
+  ahead and the value it published for the run's signal), its failed looks, and what the HPA read for the signal and the
+  forecast at every sample, all on the timeline's clock. `config` also records the horizon.
 
 `iab compare DIR --workload workloads/burst.json --out results/cluster` runs the simulation for each cluster run's policy,
 seed and settings and writes the two side by side: median and range per metric, the difference, and a run-by-run table.
