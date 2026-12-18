@@ -1,7 +1,7 @@
 # k8s-inference-autoscaling-benchmark
 
 [![ci](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.10%20%7C%203.12%20%7C%203.13-3776ab)
+![Python](https://img.shields.io/badge/python-3.10%20%7C%203.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-3776ab)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-green)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
