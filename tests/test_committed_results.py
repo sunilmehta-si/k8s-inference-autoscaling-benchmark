@@ -1235,3 +1235,15 @@ class PredictiveClusterMethodologyTests(unittest.TestCase):
     def test_the_limits_no_longer_say_nothing_runs_on_the_cluster(self):
         self.assertNotIn("and none of it runs on the cluster", self.TEXT)
         self.assertIn("On the cluster it runs as a controller beside the HPA", self.TEXT)
+
+
+class ReleaseNineTests(unittest.TestCase):
+    def test_the_release_section_quotes_the_cluster_dispatches(self):
+        from inference_autoscaling_bench import __version__
+        self.assertEqual(__version__, "0.9.0")
+        changelog = " ".join((ROOT / "CHANGELOG.md").read_text().split())
+        release = changelog[changelog.index("## [0.9.0]"):changelog.index("## [0.8.1]")]
+        self.assertIn("(91.9% against 89.5%, then 93.2% against 90.6%)", release)
+        self.assertIn("on every seed of two dispatches of the 300 s ramp", release)
+        unreleased = changelog[changelog.index("## [Unreleased]"):changelog.index("## [0.9.0]")]
+        self.assertEqual(unreleased.strip(), "## [Unreleased]")

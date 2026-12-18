@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-18
+
+The predictive policy on the real controller. A forecasting controller runs beside the HPA on the kind cluster and
+publishes the signal scaled by the forecast as a second metric; the HPA asks for the larger, which is the model's
+policy step by step. As the model predicted before the first run, the forecast served more requests in time than the
+HPA on every seed of two dispatches of the 300 s ramp, and did not separate on the 120 s ramp, where the forecast's own
+trip through Prometheus takes the gain away.
+
 ### Added
 - The predictive policy on the cluster. `iab forecaster` is a forecasting controller that runs as one pod beside the
   model servers (`deploy/forecaster.yaml`, from the load client's image, no service account token). Every 15 s it asks
