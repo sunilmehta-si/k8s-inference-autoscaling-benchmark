@@ -266,11 +266,17 @@ class KedaTests(unittest.TestCase):
 
     def test_the_run_workflow_offers_every_policy_the_run_script_takes(self):
         text = (ROOT / ".github/workflows/cluster-run.yml").read_text()
-        for policy in ("static-N", "hpa-SIGNAL", "keda-SIGNAL", "external-SIGNAL"):
+        for policy in ("static-N", "hpa-SIGNAL", "keda-SIGNAL", "external-SIGNAL", "predict-SIGNAL"):
             self.assertIn(policy, text)
         for signal in ("concurrency", "queue", "utilization"):
-            self.assertTrue((DEPLOY / "hpa" / f"{signal}.yaml").exists() and (DEPLOY / "keda" / f"{signal}.yaml").exists())
+            self.assertTrue((DEPLOY / "hpa" / f"{signal}.yaml").exists() and (DEPLOY / "keda" / f"{signal}.yaml").exists()
+                            and (DEPLOY / "hpa-predict" / f"{signal}.yaml").exists())
             self.assertIn(signal, text)
+
+    def test_a_pull_request_proves_the_runner_on_the_hpa_and_the_predictive_autoscaler(self):
+        text = (ROOT / ".github/workflows/cluster-run.yml").read_text()
+        self.assertIn("""fromJSON(inputs.policies || '["hpa-concurrency","predict-concurrency"]')""", text)
+        self.assertIn("kubectl -n iab logs deployment/forecaster", text)
 
     def test_keda_asks_the_same_prometheus(self):
         for path in (DEPLOY / "keda").glob("*.yaml"):
