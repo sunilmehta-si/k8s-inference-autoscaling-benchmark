@@ -81,6 +81,17 @@ workload and the four ramps, eight runs each, with `static-24`, `hpa-concurrency
 `predict-cluster-like` (the same for `predict-concurrency`). A difference is claimed only when it held in all eight
 runs, and win counts are given where it did not.
 
+The predictive HPA's cluster check was fixed before its first cluster run. On the cluster `predict-SIGNAL` is a
+forecasting controller beside the real HPA: the controller publishes the signal's sum scaled by the forecast growth,
+and the HPA reads it as a second metric and asks for the larger, with the model's defaults (no option was tried on the
+cluster first). The model's prediction with the cluster's settings, including the forecast's own scrape (`hop=15`), was
+committed as [results/predictive-cluster/model](../results/predictive-cluster/model) before any dispatch. The runs:
+`hpa-concurrency` and `predict-concurrency` on the 300 s ramp, where the model says the forecast helps in every run,
+and on the 120 s ramp, where it says the hop takes the gain away, seeds 1 to 3, two dispatches of each. The forecast is
+said to help on the cluster only if `predict-concurrency` serves more requests in time than `hpa-concurrency` on every
+seed of both dispatches; otherwise the result is reported as not separable from the run-to-run spread, with the
+numbers.
+
 ## What it cannot tell you
 
 - **Absolute numbers belong to the model.** A p95 of 47 s is what this pod model, this trace and this controller give;
