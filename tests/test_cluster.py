@@ -126,6 +126,15 @@ class BuildRunTests(unittest.TestCase):
     def build(self, results, samples, start=1000.0):
         return cluster.build_run("p", self.w, self.trace, results, samples, start)
 
+    def test_results_from_another_trace_are_refused(self):
+        samples = [sample(1000, 2), sample(1060, 2)]
+        for results, reason in (([ok(0, 0.1), ok(1, 0.1)], "2 results for a trace of 3"),
+                                ([ok(0, 0.1), ok(2, 0.1), ok(1, 0.1)], "result 1 is for request 2"),
+                                ([ok(0, 0.1), ok(1, 0.1), Result(2, 7.0, 0.0, 999, 10, 200, 0.1, 1.0, 10)],
+                                 "request 2 asked for 999 prompt and 10 output tokens, the trace has 100 and 10")):
+            with self.subTest(reason=reason), self.assertRaisesRegex(RuntimeError, reason):
+                self.build(results, samples)
+
     def test_a_failed_request_misses_the_objective_and_stays_in_the_totals(self):
         run = self.build([ok(0, 0.5), ok(1, 1.5), failed(2)], [sample(1000, 2), sample(1030, 2), sample(1060, 2)])
         s = summarize(run, self.w)
@@ -140,24 +149,24 @@ class BuildRunTests(unittest.TestCase):
         self.assertAlmostEqual(run.replica_seconds, 2 * 30 + 5 * 30)
 
     def test_terminating_pods_still_cost_until_they_are_gone(self):
-        run = self.build([ok(0, 0.1)] * 3, [sample(1000, 4), sample(1030, 2, terminating=2), sample(1060, 2)])
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 4), sample(1030, 2, terminating=2), sample(1060, 2)])
         self.assertAlmostEqual(run.replica_seconds, 4 * 30 + 4 * 30)
 
     def test_the_last_sample_holds_to_the_end_of_the_workload(self):
-        run = self.build([ok(0, 0.1)] * 3, [sample(1000, 3), sample(1020, 3)])
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 3), sample(1020, 3)])
         self.assertAlmostEqual(run.replica_seconds, 3 * 60)
 
     def test_samples_after_the_workload_ends_do_not_add_cost(self):
-        run = self.build([ok(0, 0.1)] * 3, [sample(1000, 3), sample(1060, 3), sample(1090, 20)])
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 3), sample(1060, 3), sample(1090, 20)])
         self.assertAlmostEqual(run.replica_seconds, 3 * 60)
 
     def test_events_are_the_changes_in_the_desired_count_and_peak_counts_every_pod(self):
-        run = self.build([ok(0, 0.1)] * 3, [sample(1000, 2), sample(1015, 2, desired=6), sample(1045, 6), sample(1050, 6, desired=4)])
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 2), sample(1015, 2, desired=6), sample(1045, 6), sample(1050, 6, desired=4)])
         self.assertEqual(run.events, [(15.0, 4), (50.0, -2)])
         self.assertEqual(run.peak_replicas, 6)
 
     def test_the_queue_comes_from_the_waiting_samples(self):
-        run = self.build([ok(0, 0.1)] * 3, [sample(1000, 2, waiting=10), sample(1020, 2, waiting=250), sample(1040, 2, waiting=3)])
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 2, waiting=10), sample(1020, 2, waiting=250), sample(1040, 2, waiting=3)])
         self.assertEqual(run.max_queue, 250)
         self.assertEqual([row[4] for row in run.timeline], [10, 250, 3])
 

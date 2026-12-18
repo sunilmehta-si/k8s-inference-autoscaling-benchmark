@@ -126,6 +126,7 @@ def build_run(policy: str, workload: Workload, trace: list[Request], results: li
     Requests that got no answer count as having waited FAILED_LATENCY_S, so they miss the objective and stay in the
     totals. Pod-seconds are integrated from the samples over the workload's own duration, as the simulation's cost is.
     The simulation's per-request wait is not measured on a cluster; it is filled with the time to first token."""
+    _check_results_match(trace, results)
     ttft = [r.ttft_s if r.ok else FAILED_LATENCY_S for r in results]
     latency = [r.e2e_s if r.ok and r.e2e_s is not None else FAILED_LATENCY_S for r in results]
     ordered = sorted(samples, key=lambda s: s.t)
@@ -149,6 +150,20 @@ def build_run(policy: str, workload: Workload, trace: list[Request], results: li
         replica_seconds += (workload.duration_s - max(previous[0], 0.0)) * previous[1]
     return Run(policy, workload.name, workload.duration_s, [r.arrival for r in trace], list(ttft), ttft, latency, timeline,
                events, replica_seconds, peak, max_queue)
+
+
+def _check_results_match(trace: list[Request], results: list[Result]) -> None:
+    """The client's results are for this trace: one per request, in order, each with the sizes the trace gave it. A
+    client given another seed or workload would otherwise be measured against the wrong arrivals without a word."""
+    if len(results) != len(trace):
+        raise RuntimeError(f"{len(results)} results for a trace of {len(trace)} requests: the client replayed another trace")
+    for i, (request, result) in enumerate(zip(trace, results)):
+        if result.index != request.index:
+            raise RuntimeError(f"result {i} is for request {result.index}: the client replayed another trace")
+        if (result.requested_prompt_tokens, result.requested_output_tokens) != (request.prompt_tokens, request.output_tokens):
+            raise RuntimeError(f"request {i} asked for {result.requested_prompt_tokens} prompt and "
+                               f"{result.requested_output_tokens} output tokens, the trace has {request.prompt_tokens} "
+                               f"and {request.output_tokens}: the client replayed another trace")
 
 
 def job_state(runner: Runner, name: str = "client") -> str:
