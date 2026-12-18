@@ -286,3 +286,27 @@ class RunOnClusterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HpaMetricsTests(unittest.TestCase):
+    def test_quantities(self):
+        self.assertEqual(cluster.quantity("6"), 6.0)
+        self.assertAlmostEqual(cluster.quantity("600m"), 0.6)
+        self.assertAlmostEqual(cluster.quantity("1500u"), 0.0015)
+        self.assertEqual(cluster.quantity("2k"), 2000.0)
+        self.assertAlmostEqual(cluster.quantity("7.25"), 7.25)
+
+    def test_each_metric_by_name(self):
+        status = {"status": {"currentMetrics": [
+            {"type": "Pods", "pods": {"metric": {"name": "concurrency"}, "current": {"averageValue": "5200m"}}},
+            {"type": "External", "external": {"metric": {"name": "forecast_concurrency"},
+                                              "current": {"averageValue": "7100m"}}},
+        ]}}
+        read = cluster.hpa_metrics(lambda args, input=None: json.dumps(status))
+        self.assertAlmostEqual(read["concurrency"], 5.2)
+        self.assertAlmostEqual(read["forecast_concurrency"], 7.1)
+
+    def test_nothing_read_yet_is_empty(self):
+        self.assertEqual(cluster.hpa_metrics(lambda args, input=None: json.dumps({"status": {}})), {})
+        self.assertEqual(cluster.hpa_metrics(lambda args, input=None: json.dumps(
+            {"status": {"currentMetrics": [{"type": "External", "external": {"metric": {"name": "x"}, "current": {}}}]}})), {})

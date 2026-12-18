@@ -80,6 +80,30 @@ def prometheus_value(runner: Runner, query: str) -> float | None:
         return None
 
 
+def quantity(text: str) -> float:
+    """A Kubernetes quantity as the HPA writes a metric's value: plain, or with a decimal suffix (600m, 1500u, 2k)."""
+    suffixes = {"n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "M": 1e6, "G": 1e9}
+    text = text.strip()
+    if text and text[-1] in suffixes:
+        return float(text[:-1]) * suffixes[text[-1]]
+    return float(text)
+
+
+def hpa_metrics(runner: Runner, name: str = "sim") -> dict[str, float]:
+    """What the HPA last read for each of its metrics, by metric name: {"concurrency": 5.2, "forecast_concurrency": 7.1}.
+    Empty when the HPA has read nothing yet."""
+    status = json.loads(runner(["-n", NS, "get", "hpa", name, "-o", "json"])).get("status", {})
+    read = {}
+    for metric in status.get("currentMetrics") or []:
+        kind = metric.get("type", "")
+        body = metric.get({"Pods": "pods", "External": "external", "Object": "object"}.get(kind, ""), {})
+        current = body.get("current", {})
+        value = current.get("averageValue") or current.get("value")
+        if value is not None:
+            read[body.get("metric", {}).get("name", kind)] = quantity(value)
+    return read
+
+
 def take_sample(runner: Runner = kubectl, now: Callable[[], float] = time.time) -> Sample:
     pods = json.loads(runner(["-n", NS, "get", "pods", "-l", "app=sim", "-o", "json"]))
     desired = int(runner(["-n", NS, "get", "deployment", "sim", "-o", "jsonpath={.spec.replicas}"]) or 0)
