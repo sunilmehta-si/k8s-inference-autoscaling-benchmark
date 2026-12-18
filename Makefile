@@ -1,7 +1,7 @@
 # Everyday commands. Python 3.10+; the package has no dependencies (pip install -e . for the iab command).
 PY ?= python3
 
-.PHONY: test results results-pod-queues results-ramps results-keda results-predictive clean
+.PHONY: test results results-pod-queues results-ramps results-keda results-predictive results-predictive-cluster-model clean
 
 test:  ## run the unit tests
 	$(PY) -W error::SyntaxWarning -m unittest discover -s tests -t .
@@ -67,6 +67,15 @@ results-predictive:  ## the HPA beside a policy that forecasts the rate one pod 
 	    -p static-24 -p hpa-concurrency -p predict-concurrency -p hpa-rps -p predict-rps -p warm-12=hpa-concurrency:min=12 \
 	    -p cluster-like=hpa-concurrency:route=pod,scrape=15 -p predict-cluster-like=predict-concurrency:route=pod,scrape=15 \
 	    || exit 1; \
+	done
+
+results-predictive-cluster-model:  ## the model's prediction for the predictive HPA on the cluster, in results/predictive-cluster/model
+	for w in ramp-120 ramp-300; do \
+	  $(PY) -m inference_autoscaling_bench matrix workloads/$$w.json --runs 8 --out results/predictive-cluster/model/$$w \
+	    --title "Does the forecast help on the cluster? The model, before the cluster ($$w)" \
+	    -p hpa-concurrency=hpa-concurrency:route=pod,scrape=15 \
+	    -p predict-concurrency=predict-concurrency:route=pod,scrape=15,hop=15 \
+	    -p predict-no-hop=predict-concurrency:route=pod,scrape=15 || exit 1; \
 	done
 
 clean:
