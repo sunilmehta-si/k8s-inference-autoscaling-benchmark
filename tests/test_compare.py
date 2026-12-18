@@ -382,3 +382,42 @@ class ForecasterSectionTests(unittest.TestCase):
     def test_rebuild_keeps_the_check(self):
         doc = compare.build("t", SMOKE, [self.predict_run()])
         self.assertEqual(compare.rebuild(doc, SMOKE)["rows"][0]["forecast"], doc["rows"][0]["forecast"])
+
+
+class VerdictTests(unittest.TestCase):
+    @staticmethod
+    def dispatch(pairs, key="goodput"):
+        rows = []
+        for seed, (base, other) in enumerate(pairs, start=1):
+            rows.append({"policy": "hpa-concurrency", "seed": seed, "cluster": {key: base}})
+            rows.append({"policy": "predict-concurrency", "seed": seed, "cluster": {key: other}})
+        return {"rows": rows}
+
+    def test_better_on_every_seed_of_both_dispatches_is_a_claim(self):
+        found = compare.verdict([self.dispatch([(0.89, 0.91), (0.90, 0.92)]), self.dispatch([(0.88, 0.90), (0.9, 0.95)])],
+                                "predict-concurrency", "hpa-concurrency")
+        self.assertEqual(found["verdict"], "better on every seed of every dispatch")
+        self.assertEqual(found["dispatches"], [{"seeds": 2, "better": 2, "worse": 0}] * 2)
+
+    def test_one_seed_the_other_way_is_not_separable(self):
+        found = compare.verdict([self.dispatch([(0.89, 0.91), (0.90, 0.92)]), self.dispatch([(0.88, 0.90), (0.95, 0.9)])],
+                                "predict-concurrency", "hpa-concurrency")
+        self.assertEqual(found["verdict"], "not separable from the run-to-run spread")
+
+    def test_worse_everywhere_is_a_claim_too(self):
+        found = compare.verdict([self.dispatch([(0.9, 0.8)]), self.dispatch([(0.9, 0.85)])], "predict-concurrency",
+                                "hpa-concurrency")
+        self.assertEqual(found["verdict"], "worse on every seed of every dispatch")
+
+    def test_one_dispatch_is_never_a_claim(self):
+        self.assertEqual(compare.verdict([self.dispatch([(0.8, 0.9)] * 3)], "predict-concurrency", "hpa-concurrency")["verdict"],
+                         "one dispatch: no claim")
+
+    def test_lower_is_better_for_the_tail(self):
+        found = compare.verdict([self.dispatch([(4000, 3000)], "ttft_p95_ms")] * 2, "predict-concurrency", "hpa-concurrency",
+                                "ttft_p95_ms")
+        self.assertEqual(found["verdict"], "better on every seed of every dispatch")
+
+    def test_a_dispatch_without_the_pair_is_an_error(self):
+        with self.assertRaises(ValueError):
+            compare.verdict([{"rows": []}], "predict-concurrency", "hpa-concurrency")

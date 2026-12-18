@@ -192,6 +192,32 @@ def forecaster_section(doc: dict) -> list[str]:
     return lines + [""]
 
 
+def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodput") -> dict:
+    """The methodology's rule for a claim on the cluster, over several dispatches of the same seeds: the challenger is
+    better (or worse) only when it is so on every seed of every dispatch; anything else is not separable from the
+    run-to-run spread. Returns the verdict with the count of seeds each way, per dispatch."""
+    direction = BETTER.get(key, 1)
+    per_dispatch = []
+    for doc in docs:
+        theirs = {r["seed"]: r["cluster"][key] for r in doc["rows"] if r["policy"] == challenger}
+        ours = {r["seed"]: r["cluster"][key] for r in doc["rows"] if r["policy"] == baseline}
+        seeds = sorted(theirs.keys() & ours.keys())
+        if not seeds:
+            raise ValueError(f"a dispatch has no seed with both {challenger} and {baseline}")
+        better = sum((theirs[s] - ours[s]) * direction > 0 for s in seeds)
+        worse = sum((theirs[s] - ours[s]) * direction < 0 for s in seeds)
+        per_dispatch.append({"seeds": len(seeds), "better": better, "worse": worse})
+    if len(docs) < 2:
+        result = "one dispatch: no claim"
+    elif all(d["better"] == d["seeds"] for d in per_dispatch):
+        result = "better on every seed of every dispatch"
+    elif all(d["worse"] == d["seeds"] for d in per_dispatch):
+        result = "worse on every seed of every dispatch"
+    else:
+        result = "not separable from the run-to-run spread"
+    return {"verdict": result, "dispatches": per_dispatch}
+
+
 def load_cluster_runs(directory: str | Path) -> list[dict]:
     runs = [json.loads(p.read_text()) for p in sorted(Path(directory).glob("**/*.json"))]
     runs = [r for r in runs if r.get("summary", {}).get("source") == "cluster"]
