@@ -119,6 +119,8 @@ class Collector:
     period_s: float = SAMPLE_PERIOD_S
     samples: list[Sample] = field(default_factory=list)
     failures: int = 0
+    hpa: bool = False   # also read what the HPA last read for each metric, at every sample
+    hpa_samples: list[tuple[float, dict[str, float]]] = field(default_factory=list)
 
     def __post_init__(self):
         self._stop = threading.Event()
@@ -131,6 +133,11 @@ class Collector:
                 self.samples.append(take_sample(self.runner))
             except (RuntimeError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired):
                 self.failures += 1
+            if self.hpa:
+                try:
+                    self.hpa_samples.append((time.time(), hpa_metrics(self.runner)))
+                except (RuntimeError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired):
+                    pass   # the pod counts above are what a run needs; this is for reading it afterwards
             self._stop.wait(max(0.0, self.period_s - (time.monotonic() - started)))
 
     def start(self) -> "Collector":
@@ -253,7 +260,8 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
     runner(["apply", "-f", "-"], input=configmap)
     deadline = int(workload.duration_s * 2 + 900)
     runner(["apply", "-f", "-"], input=_job_manifest(seed, image, deadline))
-    collector = Collector(runner, period_s).start()
+    predictive = spec.label.startswith("predict-")
+    collector = Collector(runner, period_s, hpa=predictive).start()
     try:
         state = wait_for_job(runner, deadline)
     finally:
@@ -263,7 +271,7 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
         raise RuntimeError(f"the load client {state}:\n{log[-2000:]}")
     start_epoch, results = parse_client_output(log)
     forecasts = None
-    if spec.label.startswith("predict-"):
+    if predictive:
         rows, failed = parse_forecaster_log(runner(["-n", NS, "logs", "deployment/forecaster", "--tail=-1"]), start_epoch,
                                             spec.label.removeprefix("predict-"))
         forecasts = {"columns": ["t", "rate", "rate_ahead", "value"], "rows": rows, "failures": failed}
@@ -293,4 +301,8 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
         # what the forecaster published through the run, on the same clock as the timeline
         document["forecasts"] = forecasts
         document["config"]["horizon_s"] = float(os.environ.get("HORIZON_S", document["config"]["startup_s"]))
+        # what the HPA read for the signal and for the forecast, every sample: which of the two set each decision
+        names = sorted({name for _, read in collector.hpa_samples for name in read})
+        document["hpa_metrics"] = {"columns": ["t", *names], "rows": [
+            [round(t - start_epoch, 1), *(read.get(name) for name in names)] for t, read in collector.hpa_samples]}
     return document

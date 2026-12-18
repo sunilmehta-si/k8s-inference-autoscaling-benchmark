@@ -242,6 +242,12 @@ class ScriptedCluster(FakeKubectl):
             self.calls.append((list(args), input))
             results = [ok(r.index, 0.5, arrival=r.arrival).to_dict() for r in self.trace]
             return "replaying\n" + json.dumps({"start_epoch": self.start_epoch, "results": results}) + "\n"
+        if args[:4] == ["-n", "iab", "get", "hpa"]:
+            self.calls.append((list(args), input))
+            return json.dumps({"status": {"currentMetrics": [
+                {"type": "Pods", "pods": {"metric": {"name": "concurrency"}, "current": {"averageValue": "5"}}},
+                {"type": "External", "external": {"metric": {"name": "forecast_concurrency"},
+                                                  "current": {"averageValue": "6500m"}}}]}})
         if "logs" in args and "deployment/forecaster" in args:
             self.calls.append((list(args), input))
             return self.forecaster_log
@@ -275,12 +281,18 @@ class RunOnClusterTests(unittest.TestCase):
         self.assertEqual(document["forecasts"]["failures"], 0)
         self.assertEqual(document["config"]["horizon_s"], document["config"]["startup_s"])
         self.assertIn(["-n", "iab", "logs", "deployment/forecaster", "--tail=-1"], [c[0] for c in runner.calls])
+        hpa = document["hpa_metrics"]
+        self.assertEqual(hpa["columns"], ["t", "concurrency", "forecast_concurrency"])
+        self.assertGreaterEqual(len(hpa["rows"]), 1)
+        self.assertEqual(hpa["rows"][0][1:], [5.0, 6.5])
 
     def test_any_other_run_does_not_ask_for_a_forecaster(self):
         document, runner = self.run_policy("hpa-concurrency")
         self.assertNotIn("forecasts", document)
         self.assertNotIn("horizon_s", document["config"])
         self.assertFalse(any("deployment/forecaster" in c[0] for c in runner.calls))
+        self.assertNotIn("hpa_metrics", document)
+        self.assertFalse(any(c[0][:4] == ["-n", "iab", "get", "hpa"] for c in runner.calls))
         self.assertEqual(document["summary"]["policy"], "hpa-concurrency")
 
 
