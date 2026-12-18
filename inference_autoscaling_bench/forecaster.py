@@ -101,3 +101,28 @@ def query(prometheus: str, promql: str, by: str = "pod", fetch: Fetch = http_get
         key = series.get("metric", {}).get(by, "")
         values[key] = float(series["value"][1])
     return values
+
+
+NAMESPACE = "iab"
+CLUSTER_SIGNALS = ("concurrency", "queue", "utilization")   # the signals the recording rules publish; no request rate
+FINISHED = 'sum by (pod) (vllm:request_success_total{namespace="%s"})'
+IN_SYSTEM = 'sum by (pod) (vllm:num_requests_running{namespace="%s"} + vllm:num_requests_waiting{namespace="%s"})'
+SIGNAL = 'iab_%s{namespace="%s"}'
+
+
+@dataclass(frozen=True)
+class Look:
+    pods: dict[str, PodCount]    # each pod's two series, for the arrival count
+    signals: dict[str, float]    # each signal summed over the pods, as the HPA's metric is the sum over the pods
+
+
+def look(prometheus: str, namespace: str = NAMESPACE, fetch: Fetch = http_get) -> Look:
+    """One look at the pods through Prometheus: the latest sample of each, as the HPA's own metrics are. A pod that has
+    one series and not the other is counted with 0 for the missing one."""
+    finished = query(prometheus, FINISHED % namespace, fetch=fetch)
+    in_system = query(prometheus, IN_SYSTEM % (namespace, namespace), fetch=fetch)
+    pods = {name: PodCount(finished.get(name, 0.0), in_system.get(name, 0.0))
+            for name in sorted(set(finished) | set(in_system))}
+    signals = {signal: sum(query(prometheus, SIGNAL % (signal, namespace), fetch=fetch).values())
+               for signal in CLUSTER_SIGNALS}
+    return Look(pods, signals)

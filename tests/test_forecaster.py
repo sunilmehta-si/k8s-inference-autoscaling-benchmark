@@ -120,3 +120,58 @@ class QueryTests(unittest.TestCase):
             query("http://p:9090", "up", fetch=lambda url: vector(status="error"))
         with self.assertRaisesRegex(RuntimeError, "did not answer"):
             query("http://p:9090", "up", fetch=lambda url: b"<html>")
+
+
+class FakePrometheus:
+    """Answers the controller's queries from a table of query -> series."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.asked = []
+
+    def __call__(self, url):
+        import urllib.parse as parse
+        promql = parse.parse_qs(parse.urlparse(url).query)["query"][0]
+        self.asked.append(promql)
+        return vector(*self.answers.get(promql, []))
+
+
+def cluster_answers(finished, in_system, concurrency=(), queue=(), utilization=()):
+    from inference_autoscaling_bench import forecaster as f
+    ns = f.NAMESPACE
+    return {
+        f.FINISHED % ns: [({"pod": p}, v) for p, v in finished.items()],
+        f.IN_SYSTEM % (ns, ns): [({"pod": p}, v) for p, v in in_system.items()],
+        f.SIGNAL % ("concurrency", ns): [({"pod": f"p{i}"}, v) for i, v in enumerate(concurrency)],
+        f.SIGNAL % ("queue", ns): [({"pod": f"p{i}"}, v) for i, v in enumerate(queue)],
+        f.SIGNAL % ("utilization", ns): [({"pod": f"p{i}"}, v) for i, v in enumerate(utilization)],
+    }
+
+
+class LookTests(unittest.TestCase):
+    def test_a_look_has_each_pods_counts_and_each_signals_sum(self):
+        from inference_autoscaling_bench.forecaster import look
+        prometheus = FakePrometheus(cluster_answers({"a": 10, "b": 4}, {"a": 3, "b": 9}, concurrency=(3, 9), queue=(0, 1),
+                                                    utilization=(0.375, 1.0)))
+        seen = look("http://p:9090", fetch=prometheus)
+        self.assertEqual(seen.pods, {"a": PodCount(10, 3), "b": PodCount(4, 9)})
+        self.assertEqual(seen.signals, {"concurrency": 12.0, "queue": 1.0, "utilization": 1.375})
+
+    def test_a_pod_with_one_series_counts_zero_for_the_other(self):
+        from inference_autoscaling_bench.forecaster import look
+        seen = look("http://p:9090", fetch=FakePrometheus(cluster_answers({"a": 10}, {"b": 2})))
+        self.assertEqual(seen.pods, {"a": PodCount(10, 0), "b": PodCount(0, 2)})
+
+    def test_it_asks_about_the_benchmarks_namespace_only(self):
+        from inference_autoscaling_bench.forecaster import look
+        prometheus = FakePrometheus({})
+        look("http://p:9090", fetch=prometheus)
+        self.assertEqual(len(prometheus.asked), 5)
+        self.assertTrue(all('namespace="iab"' in q for q in prometheus.asked))
+
+    def test_the_signals_are_the_recording_rules(self):
+        import re
+        from pathlib import Path
+        from inference_autoscaling_bench.forecaster import CLUSTER_SIGNALS
+        rules = Path(__file__).resolve().parent.parent.joinpath("deploy", "monitoring.yaml").read_text()
+        self.assertEqual(tuple(re.findall(r"record: iab_(\w+)", rules)), CLUSTER_SIGNALS)
