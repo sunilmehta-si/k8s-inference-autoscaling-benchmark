@@ -1,4 +1,5 @@
 """The committed results are model runs; these keep the datasets, the report, the chart and the README honest about them."""
+import json
 import re
 import statistics
 import unittest
@@ -1219,3 +1220,18 @@ class ShortAnswerClusterTests(unittest.TestCase):
         self.assertIn("served more in time than the HPA on every seed of two dispatches of the five-minute ramp", FLAT)
         self.assertIn("](#the-forecast-on-the-cluster)", README)
         self.assertIn("\n### The forecast on the cluster\n", README)
+
+
+class PredictiveClusterMethodologyTests(unittest.TestCase):
+    TEXT = " ".join((ROOT / "docs/methodology.md").read_text().split())
+
+    def test_it_reports_how_the_fixed_check_ran(self):
+        self.assertIn("It ran as fixed, with nothing changed after a first look", self.TEXT)
+        self.assertIn("reported as found, not claimed as tested", self.TEXT)
+        runs = [r for ramp in ("ramp-120", "ramp-300") for n in (1, 2)
+                for r in json.loads((ROOT / f"results/predictive-cluster/{ramp}/dispatch-{n}/runs.json").read_text())["rows"]]
+        self.assertEqual(len(runs), 24)   # four dispatches of six runs: none dropped
+
+    def test_the_limits_no_longer_say_nothing_runs_on_the_cluster(self):
+        self.assertNotIn("and none of it runs on the cluster", self.TEXT)
+        self.assertIn("On the cluster it runs as a controller beside the HPA", self.TEXT)

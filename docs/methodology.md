@@ -92,6 +92,12 @@ said to help on the cluster only if `predict-concurrency` serves more requests i
 seed of both dispatches; otherwise the result is reported as not separable from the run-to-run spread, with the
 numbers.
 
+It ran as fixed, with nothing changed after a first look: four dispatches, all twelve runs on each ramp completed, no
+run repeated or dropped. The rule (`compare.verdict`, `iab verdict`) said the forecast helps on the 300 s ramp and does
+not separate on the 120 s ramp, as the model with the hop had predicted for both. Two things came out that were not
+asked in advance and are reported as found, not claimed as tested: the 95th-percentile TTFT was lower on every seed
+of both dispatches on both ramps, and the forecaster saw the rate 7 to 15 s late through Prometheus.
+
 ## What it cannot tell you
 
 - **Absolute numbers belong to the model.** A p95 of 47 s is what this pod model, this trace and this controller give;
@@ -110,7 +116,8 @@ numbers.
   external metric (`keda-SIGNAL`), and run on the cluster beside the HPA; KEDA's own polling and activation are not
   modelled, since with at least two pods it never scales from zero. `predict-SIGNAL` forecasts with Holt's linear trend
   method at its pre-chosen weights; a seasonal or learned forecaster, or a schedule known in advance, could do better
-  on traffic that repeats, and none of it runs on the cluster.
+  on traffic that repeats. On the cluster it runs as a controller beside the HPA for requests in the system only;
+  its horizon is the pod startup, as in the model, and does not add the forecaster's own delay in seeing the rate.
 - **One workload.** A different trace changes the numbers, and a gentler ramp changes the conclusions.
 
 The cluster stage ([docs/cluster.md](cluster.md)) runs the same policies with the real Kubernetes controller, Prometheus
