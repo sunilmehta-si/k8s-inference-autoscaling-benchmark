@@ -196,6 +196,35 @@ Goodput (the share of requests whose first token arrives within 2 s), median of 
   and 600 s ramps (86.4%, 93.5% and 94.1% against 84.8%, 90.9% and 91.8%), and stays below the one-queue
   `hpa-concurrency` in at least 7 of 8 runs of every workload.
 
+### The forecast on the cluster
+
+The same policy runs on the kind cluster as a forecasting controller beside the real HPA
+([how](docs/cluster.md#the-forecast-beside-the-hpa)): it publishes the signal scaled by the forecast as a second metric,
+and the HPA asks for the larger. The model's prediction with the cluster's settings, including the forecast's own
+scrape, was committed before the first run ([results/predictive-cluster/model](results/predictive-cluster/model)), and
+the rule for a claim was fixed with it: better on every seed of two dispatches. `hpa-concurrency` against
+`predict-concurrency`, seeds 1 to 3, pods starting in 45 s, goodput at the median of the seeds:
+
+| Ramp | Dispatch | `hpa-concurrency` | `predict-concurrency` | Seeds better | TTFT p95, HPA → predictive |
+|---|---|---|---|---|---|
+| [300 s](results/predictive-cluster/ramp-300/dispatch-1/README.md) | 1 | 89.5% | 91.9% | 3 of 3 | 4,291 → 3,499 ms |
+| [300 s](results/predictive-cluster/ramp-300/dispatch-2/README.md) | 2 | 90.6% | 93.2% | 3 of 3 | 6,587 → 2,488 ms |
+| [120 s](results/predictive-cluster/ramp-120/dispatch-1/README.md) | 1 | 86.3% | 84.6% | 1 of 3 | 30,994 → 21,136 ms |
+| [120 s](results/predictive-cluster/ramp-120/dispatch-2/README.md) | 2 | 84.4% | 86.2% | 2 of 3 | 24,083 → 12,464 ms |
+
+- **On the 300 s ramp the forecast helps on the real controller, as the model said.** The predictive HPA served more
+  requests in time on every seed of both dispatches, by 2.4 and 2.6 points at the median, against the model's 1.7, and
+  its tail was shorter on every seed of both. Cost did not separate: more replica-seconds on 2 of 3 seeds in one
+  dispatch, fewer on all 3 in the other.
+- **On the 120 s ramp goodput did not separate, also as the model said, and the tail did.** The model with the
+  forecast's scrape (`hop=15`) put the predictive HPA ahead in only 1 of 8 runs; on the cluster it was ahead on 1 seed
+  of 3 and then on 2. Its 95th-percentile TTFT was lower on every seed of both dispatches, by 32% and 48% at the
+  median, which the model did not predict for every run.
+- **The forecast arrives late, and the model has to say so.** Through Prometheus the forecaster saw the arrival rate
+  7 to 15 s late, and its forecast reached the HPA one scrape after that; the HPA read a forecast above the signal in
+  45% to 55% of its reads. Without the hop the model would have predicted a gain on the 120 s ramp in all 8 runs.
+  `iab verdict` applies the rule to the committed dispatches.
+
 ## The cluster stage
 
 [`docs/cluster.md`](docs/cluster.md): the same policies on the same seeded traces on a kind cluster, with the real
@@ -291,8 +320,10 @@ The simulation, its seven datasets, the cluster stage's runner and comparison, t
 with a queue per pod and the cluster's metrics lag that matches its goodput within 3.2 points, four ramps that show
 where reactive scaling is enough, all four ramps on the cluster, and a model in which each pod's sample has its own age,
 which places the ramps' utilization flip where the cluster does, KEDA and the external HPA reading the same signals,
-and a predictive policy that scales for the request rate one pod startup ahead, in the model, are built. Not yet built:
-a forecasting controller on the cluster, so the predictive policy is not checked against the real thing.
+a predictive policy that scales for the request rate one pod startup ahead, and a forecasting controller that runs it
+beside the real HPA on the cluster, checked against the model on two ramps over two dispatches each, are built. Not yet
+built: the predictive policy on the queue and utilization signals on the cluster (the controller and the HPAs for them
+are in place, not dispatched), and a forecast horizon that accounts for the forecaster's own delay.
 
 ## Related projects
 

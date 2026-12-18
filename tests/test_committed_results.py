@@ -109,10 +109,9 @@ class ReadmeTests(unittest.TestCase):
         self.assertNotIn("There is no Knative or predictive scaling", methodology)
         self.assertIn("the predictive policy is one simple forecaster in the model", methodology)
 
-    def test_the_status_says_the_predictive_policy_is_built_in_the_model_only(self):
+    def test_the_status_says_the_predictive_policy_is_built(self):
         self.assertNotIn("Not yet built: a predictive policy", FLAT)
-        self.assertIn("a predictive policy that scales for the request rate one pod startup ahead, in the model, are built", FLAT)
-        self.assertIn("so the predictive policy is not checked against the real thing", FLAT)
+        self.assertIn("a predictive policy that scales for the request rate one pod startup ahead", FLAT)
 
     def test_the_claim_that_concurrency_beat_the_others_in_every_run_is_true(self):
         doc = results.read(ROOT / "results/signals")
@@ -1168,3 +1167,48 @@ class PredictiveClusterRamp120SecondTests(unittest.TestCase):
         self.assertIn("| +1.8 points | Predictive HPA better in 2, worse in 1 of 3 |", text)
         self.assertIn("| TTFT p95 (ms) | 24,083 <sub>(14,017–27,308)</sub> | 12,464 <sub>(10,036–16,803)</sub> | -11,618 "
                       "| Predictive HPA better in 3, worse in 0 of 3 |", text)
+
+
+class PredictiveClusterReadmeTests(unittest.TestCase):
+    DISPATCHES = {ramp: [ROOT / f"results/predictive-cluster/{ramp}/dispatch-{n}" for n in (1, 2)]
+                  for ramp in ("ramp-300", "ramp-120")}
+
+    def test_every_row_of_the_table_comes_from_its_dispatch(self):
+        from inference_autoscaling_bench import compare
+        for ramp, dirs in self.DISPATCHES.items():
+            for n, d in enumerate(dirs, start=1):
+                doc = compare.read(d)
+                med = lambda p, k: statistics.median(r["cluster"][k] for r in doc["rows"] if r["policy"] == p)
+                better = compare.verdict([doc], "predict-concurrency", "hpa-concurrency")["dispatches"][0]["better"]
+                row = (f"| [{ramp.removeprefix('ramp-')} s](results/predictive-cluster/{ramp}/dispatch-{n}/README.md) | {n} "
+                       f"| {med('hpa-concurrency', 'goodput') * 100:.1f}% | {med('predict-concurrency', 'goodput') * 100:.1f}% "
+                       f"| {better} of 3 | {med('hpa-concurrency', 'ttft_p95_ms'):,.0f} → {med('predict-concurrency', 'ttft_p95_ms'):,.0f} ms |")
+                with self.subTest(ramp=ramp, dispatch=n):
+                    self.assertIn(row, README)
+
+    def test_the_claims_are_the_rules_verdicts(self):
+        from inference_autoscaling_bench import compare
+        docs = {ramp: [compare.read(d) for d in dirs] for ramp, dirs in self.DISPATCHES.items()}
+        v = lambda ramp, key: compare.verdict(docs[ramp], "predict-concurrency", "hpa-concurrency", key)["verdict"]
+        self.assertEqual(v("ramp-300", "goodput"), "better on every seed of every dispatch")
+        self.assertEqual(v("ramp-300", "ttft_p95_ms"), "better on every seed of every dispatch")
+        self.assertEqual(v("ramp-300", "replica_seconds"), "not separable from the run-to-run spread")
+        self.assertEqual(v("ramp-120", "goodput"), "not separable from the run-to-run spread")
+        self.assertEqual(v("ramp-120", "ttft_p95_ms"), "better on every seed of every dispatch")
+        self.assertIn("served more requests in time on every seed of both dispatches", FLAT)
+        self.assertIn("On the 120 s ramp goodput did not separate", FLAT)
+        self.assertIn("Its 95th-percentile TTFT was lower on every seed of both dispatches", FLAT)
+
+    def test_the_forecasters_delay_and_lead_are_as_quoted(self):
+        from inference_autoscaling_bench import compare
+        checks = [r["forecast"] for dirs in self.DISPATCHES.values() for d in dirs for r in compare.read(d)["rows"]
+                  if r.get("forecast")]
+        self.assertEqual((min(c["rate_delay_s"] for c in checks), max(c["rate_delay_s"] for c in checks)), (7, 15))
+        self.assertEqual((round(min(c["forecast_led"] for c in checks) * 100), round(max(c["forecast_led"] for c in checks) * 100)),
+                         (45, 55))
+        self.assertIn("saw the arrival rate 7 to 15 s late", FLAT)
+        self.assertIn("45% to 55% of its reads", FLAT)
+
+    def test_the_status_says_the_controller_is_built_and_what_is_not(self):
+        self.assertNotIn("so the predictive policy is not checked against the real thing", FLAT)
+        self.assertIn("a forecasting controller that runs it beside the real HPA on the cluster", FLAT)
