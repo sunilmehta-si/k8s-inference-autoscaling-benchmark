@@ -340,3 +340,31 @@ class AdapterExternalTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ForecasterManifestTests(unittest.TestCase):
+    def test_the_forecaster_meets_the_restricted_standard(self):
+        text = (DEPLOY / "forecaster.yaml").read_text()
+        for setting in ("runAsNonRoot: true", "allowPrivilegeEscalation: false", 'capabilities: {drop: ["ALL"]}',
+                        "readOnlyRootFilesystem: true", "RuntimeDefault", "automountServiceAccountToken: false"):
+            with self.subTest(setting=setting):
+                self.assertIn(setting, text)
+        self.assertIn("namespace: iab", text)
+
+    def test_its_variables_are_the_ones_its_script_substitutes_and_sets(self):
+        used = set(re.findall(r"\$\{([A-Z_]+)\}", (DEPLOY / "forecaster.yaml").read_text()))
+        script = (SCRIPTS / "deploy-forecaster.sh").read_text()
+        listed = set(re.findall(r"\$\{([A-Z_]+)\}", re.search(r"envsubst '([^']*)'", script).group(1)))
+        self.assertEqual(used, listed)
+        for name in listed:
+            self.assertRegex(script, rf"export {name}=")
+
+    def test_it_runs_the_command_with_the_hpas_period_on_the_port_it_names(self):
+        text = (DEPLOY / "forecaster.yaml").read_text()
+        self.assertIn('"forecaster"', text)
+        self.assertIn('"--period", "15"', text)
+        self.assertIn('"--port", "9100"', text)
+        self.assertIn("containerPort: 9100", text)
+
+    def test_the_horizon_defaults_to_the_pod_startup(self):
+        self.assertIn('HORIZON_S="${HORIZON_S:-${STARTUP_S:-45}}"', (SCRIPTS / "deploy-forecaster.sh").read_text())
