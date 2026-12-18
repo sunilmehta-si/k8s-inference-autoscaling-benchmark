@@ -280,7 +280,7 @@ class PredictCompareTests(unittest.TestCase):
 
         with mock.patch.object(compare, "parse", spy):
             compare.simulate_like(cluster_run("predict-concurrency", startup=20.0), SMOKE, pod_queues=True, scrape_s=15)
-        self.assertEqual(seen, ["predict-concurrency:startup=20,down=300,route=pod,scrape=15"])
+        self.assertEqual(seen, ["predict-concurrency:startup=20,down=300,route=pod,scrape=15,hop=15"])
         self.assertEqual(spec.parse(seen[0]).make().horizon_s, 20.0)
 
     def test_the_predictive_hpa_is_set_against_the_hpa_on_the_same_signal(self):
@@ -297,3 +297,27 @@ class PredictCompareTests(unittest.TestCase):
         self.assertIn("A `predict-` run is the HPA on the signal with a second, external metric beside it", with_predict)
         self.assertNotIn("A `predict-` run", without)
         self.assertIn("scale-down window 300 s", with_predict)
+
+
+class PredictHopTests(unittest.TestCase):
+    def test_only_the_scraped_model_of_a_predict_run_has_the_hop(self):
+        from unittest import mock
+        seen = []
+        original = compare.parse
+
+        def spy(text):
+            seen.append(text)
+            return original(text)
+
+        with mock.patch.object(compare, "parse", spy):
+            compare.models(cluster_run("predict-concurrency"), SMOKE)
+            compare.models(cluster_run("hpa-concurrency"), SMOKE)
+        hopped = [t for t in seen if "hop=" in t]
+        self.assertEqual(hopped, ["predict-concurrency:startup=20,down=300,route=pod,scrape=15,hop=15"])
+
+    def test_the_hop_is_the_forecasters_scrape_interval(self):
+        import re
+        monitoring = (ROOT / "deploy" / "monitoring.yaml").read_text()
+        job = monitoring[monitoring.index("job_name: forecaster"):].split("job_name", 2)
+        self.assertNotIn("scrape_interval", job[0] + job[1])   # the global interval, which SCRAPE_S is
+        self.assertEqual(float(re.search(r"scrape_interval: (\d+)s", monitoring).group(1)), compare.SCRAPE_S)

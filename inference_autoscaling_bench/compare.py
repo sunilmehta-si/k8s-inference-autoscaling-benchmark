@@ -133,7 +133,10 @@ def simulate_like(run: dict, workload: Workload, pod_queues: bool = False, lag_s
     cfg = run["config"]
     policy = run["summary"]["policy"]
     options = (f"startup={cfg['startup_s']:g}" + (f",down={cfg['down_window_s']:g}" if autoscaled(policy) else "")
-               + (",route=pod" if pod_queues else "") + (f",lag={lag_s:g}" if lag_s else "") + (f",scrape={scrape_s:g}" if scrape_s else ""))
+               + (",route=pod" if pod_queues else "") + (f",lag={lag_s:g}" if lag_s else "") + (f",scrape={scrape_s:g}" if scrape_s else "")
+               # The scraped model is the cluster's pipeline piece by piece, and a predict- run's forecast takes one more
+               # piece: Prometheus scrapes the forecaster before the adapter can serve what it published.
+               + (f",hop={scrape_s:g}" if scrape_s and policy.startswith("predict-") else ""))
     spec = parse(f"{policy}:{options}")
     rows, _ = run_matrix(workload, [spec], [run["summary"]["seed"]], Bounds(cfg["min_replicas"], cfg["max_replicas"]))
     return {k: v for k, v in rows[0].items() if k not in ("policy", "seed")}
