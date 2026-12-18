@@ -284,7 +284,8 @@ def markdown(doc: dict, workloads: str = "../../workloads") -> str:
                 "pod forecasts the arrival rate one pod startup ahead from what Prometheus holds and publishes the "
                 "signal's sum scaled by the forecast growth, Prometheus scrapes it and prometheus-adapter serves it; the "
                 "HPA asks for the larger of the two. Its simulation is the model's predictive policy with the same "
-                "horizon, which computes the forecast at each sync from the same signal it acts on."
+                "horizon; in the scraped model the forecast also reaches the controller one scrape after it is made "
+                f"(`hop={SCRAPE_S:g}`), as the forecaster's own scrape delays it."
                 if any(r["policy"].startswith("predict-") for r in doc["rows"]) else ""), ""]
     for policy in policies:
         rows = [r for r in doc["rows"] if r["policy"] == policy]

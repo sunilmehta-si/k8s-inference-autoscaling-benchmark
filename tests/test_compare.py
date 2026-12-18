@@ -295,6 +295,7 @@ class PredictCompareTests(unittest.TestCase):
         with_predict = compare.markdown(compare.build("t", SMOKE, [cluster_run("predict-concurrency")]))
         without = compare.markdown(compare.build("t", SMOKE, [cluster_run("hpa-concurrency")]))
         self.assertIn("A `predict-` run is the HPA on the signal with a second, external metric beside it", with_predict)
+        self.assertIn("one scrape after it is made (`hop=15`)", with_predict)
         self.assertNotIn("A `predict-` run", without)
         self.assertIn("scale-down window 300 s", with_predict)
 
