@@ -183,6 +183,26 @@ def parse_client_output(log: str) -> tuple[float, list[Result]]:
     raise RuntimeError("the load client printed no results")
 
 
+def parse_forecaster_log(log: str, start_epoch: float, signal: str) -> tuple[list[list], int]:
+    """The forecaster's JSON lines as [t, rate, rate ahead, the signal's forecast value], t in seconds from the run's
+    start like the timeline, and how many looks failed. Lines that are not a step (its start-up message) are skipped."""
+    rows, failures = [], 0
+    for line in log.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            step = json.loads(line)
+        except ValueError:
+            continue
+        if "error" in step:
+            failures += 1
+        elif "epoch" in step and "values" in step:
+            rows.append([round(step["epoch"] - start_epoch, 1), step.get("rate"), step.get("rate_ahead"),
+                         step["values"].get(signal)])
+    return rows, failures
+
+
 def write(path: str | Path, document: dict) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(document, indent=1) + "\n")
@@ -218,11 +238,16 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
     if state != "succeeded":
         raise RuntimeError(f"the load client {state}:\n{log[-2000:]}")
     start_epoch, results = parse_client_output(log)
+    forecasts = None
+    if spec.label.startswith("predict-"):
+        rows, failed = parse_forecaster_log(runner(["-n", NS, "logs", "deployment/forecaster", "--tail=-1"]), start_epoch,
+                                            spec.label.removeprefix("predict-"))
+        forecasts = {"columns": ["t", "rate", "rate_ahead", "value"], "rows": rows, "failures": failed}
     run = build_run(spec.label, workload, trace, results, samples, start_epoch)
     summary = summarize(run, workload)
     answered = [r for r in results if r.ok]
     summary.update({"policy": spec.label, "seed": seed, "source": "cluster"})
-    return {
+    document = {
         "summary": summary,
         # what the scripts were told, so the simulation can be set up the same way
         "config": {"startup_s": float(os.environ.get("STARTUP_S", 45)), "min_replicas": int(os.environ.get("MIN_REPLICAS", 2)),
@@ -240,3 +265,8 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
         "timeline": [list(row) for row in run.timeline],
         "events": [list(e) for e in run.events],
     }
+    if forecasts is not None:
+        # what the forecaster published through the run, on the same clock as the timeline
+        document["forecasts"] = forecasts
+        document["config"]["horizon_s"] = float(os.environ.get("HORIZON_S", document["config"]["startup_s"]))
+    return document
