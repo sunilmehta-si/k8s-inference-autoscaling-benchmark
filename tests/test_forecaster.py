@@ -175,3 +175,68 @@ class LookTests(unittest.TestCase):
         from inference_autoscaling_bench.forecaster import CLUSTER_SIGNALS
         rules = Path(__file__).resolve().parent.parent.joinpath("deploy", "monitoring.yaml").read_text()
         self.assertEqual(tuple(re.findall(r"record: iab_(\w+)", rules)), CLUSTER_SIGNALS)
+
+
+def a_look(finished, in_system=0.0, concurrency=0.0, queue=0.0, utilization=0.0):
+    from inference_autoscaling_bench.forecaster import Look
+    return Look({"a": PodCount(finished, in_system)},
+                {"concurrency": concurrency, "queue": queue, "utilization": utilization})
+
+
+class ForecasterTests(unittest.TestCase):
+    def test_no_values_until_there_is_a_rate(self):
+        from inference_autoscaling_bench.forecaster import Forecaster
+        step = Forecaster().step(0, a_look(0, concurrency=12))
+        self.assertIsNone(step.rate)
+        self.assertEqual(step.values, {"concurrency": 0.0, "queue": 0.0, "utilization": 0.0})
+
+    def test_each_signal_is_scaled_by_the_forecast_growth(self):
+        from inference_autoscaling_bench.forecast import Holt
+        from inference_autoscaling_bench.forecaster import Forecaster
+        forecaster = Forecaster(horizon_s=45)
+        forecaster.step(0, a_look(0))
+        forecaster.step(15, a_look(75))                      # 5 a second
+        step = forecaster.step(30, a_look(75 + 150, concurrency=30, queue=6, utilization=3))   # 7.5 a second over 30 s
+        holt = Holt()
+        holt.update(15, 5.0)
+        holt.update(30, 7.5)
+        growth = holt.forecast(45) / 7.5
+        self.assertEqual(step.rate, 7.5)
+        self.assertAlmostEqual(step.rate_ahead, holt.forecast(45))
+        self.assertAlmostEqual(step.values["concurrency"], 30 * growth)
+        self.assertAlmostEqual(step.values["queue"], 6 * growth)
+        self.assertAlmostEqual(step.values["utilization"], 3 * growth)
+
+    def test_it_matches_the_models_policy_sync_for_sync(self):
+        from inference_autoscaling_bench.forecaster import Forecaster
+        from inference_autoscaling_bench.policies import Observation, Predictive
+        policy = Predictive("concurrency", horizon_s=45)
+        forecaster = Forecaster(horizon_s=45, window_s=15)
+        finished = 0.0
+        forecaster.step(0, a_look(finished))
+        for t, rate, in_system in [(15, 4.0, 10), (30, 6.0, 20), (45, 9.0, 33), (60, 12.0, 50), (75, 12.0, 52)]:
+            finished += rate * 15
+            step = forecaster.step(t, a_look(finished - in_system + in_system, concurrency=in_system))
+            obs = Observation(now=t, ready=4, pending=0, running=min(in_system, 32), queued=max(0, in_system - 32),
+                              slots=8, arrival_rate=rate)
+            policy.forecaster.update(t, rate)
+            self.assertAlmostEqual(step.rate, rate)
+            expected = policy.metric(obs) * policy.forecaster.forecast(45) / rate
+            self.assertAlmostEqual(step.values["concurrency"], expected)
+
+    def test_nothing_arriving_publishes_zero(self):
+        from inference_autoscaling_bench.forecaster import Forecaster
+        forecaster = Forecaster()
+        forecaster.step(0, a_look(10))
+        self.assertEqual(forecaster.step(15, a_look(10, concurrency=3)).values["concurrency"], 0.0)
+
+    def test_a_negative_horizon_is_refused(self):
+        from inference_autoscaling_bench.forecaster import Forecaster
+        with self.assertRaises(ValueError):
+            Forecaster(horizon_s=-1)
+
+    def test_a_step_is_a_json_line(self):
+        import json
+        from inference_autoscaling_bench.forecaster import Step
+        line = json.dumps(Step(15.0, 5.0, 6.25, {"concurrency": 12.123456}).to_dict())
+        self.assertEqual(json.loads(line)["values"]["concurrency"], 12.1235)

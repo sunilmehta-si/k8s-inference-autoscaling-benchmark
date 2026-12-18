@@ -20,6 +20,8 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Callable
 
+from .forecast import Holt
+from .policies import scaled
 from .sim import RATE_WINDOW_S
 
 
@@ -126,3 +128,41 @@ def look(prometheus: str, namespace: str = NAMESPACE, fetch: Fetch = http_get) -
     signals = {signal: sum(query(prometheus, SIGNAL % (signal, namespace), fetch=fetch).values())
                for signal in CLUSTER_SIGNALS}
     return Look(pods, signals)
+
+
+@dataclass(frozen=True)
+class Step:
+    t: float                     # seconds since the controller started
+    rate: float | None           # requests per second over the trailing window, None until there is one
+    rate_ahead: float | None     # the rate forecast `horizon_s` ahead
+    values: dict[str, float]     # each signal's sum scaled by the forecast growth: what the HPA reads beside the signal
+
+    def to_dict(self) -> dict:
+        return {"t": round(self.t, 3), "rate": self.rate, "rate_ahead": self.rate_ahead,
+                "values": {k: round(v, 4) for k, v in self.values.items()}}
+
+
+class Forecaster:
+    """The model's predictive arithmetic, one look at a time: the arrival rate into Holt's forecaster, and each signal
+    scaled by the rate's forecast growth `horizon_s` ahead (`policies.scaled`, the function the model uses). With no
+    rate yet, or nothing arriving, every value is 0: the HPA then follows the signal alone, as the model does when it
+    has no forecast to act on."""
+
+    def __init__(self, horizon_s: float = 45.0, alpha: float = 0.5, beta: float = 0.3, window_s: float = RATE_WINDOW_S):
+        if horizon_s < 0:
+            raise ValueError("the horizon cannot be negative")
+        self.horizon_s = horizon_s
+        self.holt = Holt(alpha, beta)
+        self.arrivals = Arrivals(window_s)
+
+    def step(self, t: float, seen: Look) -> Step:
+        rate = self.arrivals.rate(t, seen.pods)
+        if rate is None:
+            return Step(t, None, None, {signal: 0.0 for signal in seen.signals})
+        self.holt.update(t, rate)
+        ahead = self.holt.forecast(self.horizon_s)
+        values = {}
+        for signal, total in seen.signals.items():
+            value = scaled(total, rate, ahead)
+            values[signal] = 0.0 if value is None else value
+        return Step(t, rate, ahead, values)
