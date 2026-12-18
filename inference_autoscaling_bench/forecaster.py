@@ -166,3 +166,23 @@ class Forecaster:
             value = scaled(total, rate, ahead)
             values[signal] = 0.0 if value is None else value
         return Step(t, rate, ahead, values)
+
+
+def exposition(step: Step | None, looks: int, failures: int) -> str:
+    """The controller's /metrics page, in Prometheus's text format. `iab_forecast_SIGNAL` is what the HPA reads beside
+    the signal; the rest is for reading a run afterwards."""
+    lines = []
+
+    def metric(name: str, kind: str, help_text: str, value: float) -> None:
+        lines.extend([f"# HELP {name} {help_text}", f"# TYPE {name} {kind}", f"{name} {value:.6g}"])
+
+    if step is not None:
+        for signal, value in sorted(step.values.items()):
+            metric(f"iab_forecast_{signal}", "gauge",
+                   f"{signal} summed over the pods, scaled by the arrival rate's forecast growth", value)
+        if step.rate is not None:
+            metric("iab_forecast_rate", "gauge", "requests per second over the trailing window", step.rate)
+            metric("iab_forecast_rate_ahead", "gauge", "the arrival rate forecast one horizon ahead", step.rate_ahead)
+    metric("iab_forecast_looks_total", "counter", "looks at the pods taken", looks)
+    metric("iab_forecast_failures_total", "counter", "looks that failed and were skipped", failures)
+    return "\n".join(lines) + "\n"

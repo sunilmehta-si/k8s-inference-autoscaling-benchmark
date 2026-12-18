@@ -240,3 +240,36 @@ class ForecasterTests(unittest.TestCase):
         from inference_autoscaling_bench.forecaster import Step
         line = json.dumps(Step(15.0, 5.0, 6.25, {"concurrency": 12.123456}).to_dict())
         self.assertEqual(json.loads(line)["values"]["concurrency"], 12.1235)
+
+
+class ExpositionTests(unittest.TestCase):
+    def test_before_any_step_only_the_counters(self):
+        from inference_autoscaling_bench.forecaster import exposition
+        text = exposition(None, 0, 0)
+        self.assertIn("iab_forecast_looks_total 0\n", text)
+        self.assertIn("iab_forecast_failures_total 0\n", text)
+        self.assertNotIn("iab_forecast_concurrency", text)
+
+    def test_each_signal_is_a_gauge(self):
+        from inference_autoscaling_bench.forecaster import Step, exposition
+        text = exposition(Step(30, 7.5, 9.0, {"concurrency": 36.0, "queue": 1.2, "utilization": 3.6}), 3, 1)
+        self.assertIn("# TYPE iab_forecast_concurrency gauge\niab_forecast_concurrency 36\n", text)
+        self.assertIn("iab_forecast_queue 1.2\n", text)
+        self.assertIn("iab_forecast_rate 7.5\n", text)
+        self.assertIn("iab_forecast_rate_ahead 9\n", text)
+        self.assertIn("iab_forecast_failures_total 1\n", text)
+
+    def test_no_rate_means_no_rate_gauges(self):
+        from inference_autoscaling_bench.forecaster import Step, exposition
+        text = exposition(Step(0, None, None, {"concurrency": 0.0}), 1, 0)
+        self.assertIn("iab_forecast_concurrency 0\n", text)
+        self.assertNotIn("iab_forecast_rate", text)
+
+    def test_every_sample_line_parses(self):
+        import re
+        from inference_autoscaling_bench.forecaster import Step, exposition
+        text = exposition(Step(30, 7.5, 9.0, {"concurrency": 1234567.891}), 3, 0)
+        for line in text.splitlines():
+            if not line.startswith("#"):
+                self.assertRegex(line, r"^[a-z_]+ -?[0-9.e+]+$")
+        self.assertTrue(text.endswith("\n"))
