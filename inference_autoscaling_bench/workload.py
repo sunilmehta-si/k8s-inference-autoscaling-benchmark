@@ -54,7 +54,13 @@ class Workload:
         return sum((t1 - t0) * (r0 + r1) / 2 for (t0, r0), (t1, r1) in zip(self.schedule, self.schedule[1:]))
 
 
+REQUIRED = ("name", "description", "duration_s", "schedule", "prompt_tokens", "output_tokens", "slo_ttft_s")
+
+
 def from_dict(data: dict) -> Workload:
+    missing = [key for key in REQUIRED if key not in data]
+    if missing:
+        raise ValueError(f"a workload needs {', '.join(missing)}")
     schedule = tuple((float(t), float(r)) for t, r in data["schedule"])
     if len(schedule) < 2:
         raise ValueError("a schedule needs at least two points")
@@ -67,6 +73,15 @@ def from_dict(data: dict) -> Workload:
     if times[-1] != duration:
         raise ValueError(f"the schedule ends at {times[-1]}, not at the duration {duration}")
     sizes = data["prompt_tokens"], data["output_tokens"]
+    for what, size in zip(("prompt_tokens", "output_tokens"), sizes):
+        absent = [key for key in ("median", "sigma", "max") if key not in size]
+        if absent:
+            raise ValueError(f"{what} needs {', '.join(absent)}")
+        # A log-normal needs a positive median, and a cap below the floor of one token would cap every size at one.
+        if not float(size["median"]) > 0 or float(size["sigma"]) < 0 or int(size["max"]) < 1:
+            raise ValueError(f"{what} needs a positive median, a non-negative sigma and a max of at least 1")
+    if not float(data["slo_ttft_s"]) > 0:
+        raise ValueError("the objective slo_ttft_s must be positive: no request can have its first token at once")
     return Workload(
         name=data["name"], description=data["description"], duration_s=duration, schedule=schedule,
         prompt_median=float(sizes[0]["median"]), prompt_sigma=float(sizes[0]["sigma"]), prompt_max=int(sizes[0]["max"]),
