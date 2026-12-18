@@ -253,7 +253,7 @@ class KedaTests(unittest.TestCase):
         self.assertIn('keda-*)', run)
         self.assertLess(run.index("scripts/deploy-monitoring.sh"), run.index("scripts/deploy-keda.sh"))   # KEDA asks Prometheus
         self.assertLess(run.index("scripts/deploy-keda.sh"), run.index('scripts/apply-keda.sh "$signal"'))
-        self.assertIn("hpa=keda-hpa-sim value='{.status.currentMetrics[0].external.current.averageValue}'", run)
+        self.assertIn("hpa=keda-hpa-sim values=('{.status.currentMetrics[0].external.current.averageValue}')", run)
         self.assertIn("kubectl -n \"$NS\" get hpa keda-hpa-sim", (SCRIPTS / "apply-keda.sh").read_text())
 
     def test_the_cluster_workflow_smoke_tests_keda_on_its_own_cluster(self):
@@ -325,7 +325,7 @@ class AdapterExternalTests(unittest.TestCase):
         self.assertIn("external-*)", run)
         branch = run.split('elif [ "$scaler" = external ]; then', 1)[1].split("else", 1)[0]
         self.assertIn('scripts/apply-external.sh "$signal"', branch)
-        self.assertIn("hpa=sim value='{.status.currentMetrics[0].external.current.averageValue}'", branch)
+        self.assertIn("hpa=sim values=('{.status.currentMetrics[0].external.current.averageValue}')", branch)
         self.assertNotIn("deploy-keda", branch)
 
     def test_the_smoke_job_checks_the_external_path_after_the_pods_metric_and_never_beside_keda(self):
@@ -438,3 +438,22 @@ class PredictHpaTests(unittest.TestCase):
         self.assertIn("scripts/deploy-forecaster.sh", script)
         self.assertIn("kubectl get namespace keda", script)
         self.assertIn("deploy/adapter-external.yaml", script)
+
+
+class PredictRunTests(unittest.TestCase):
+    def test_a_predict_run_applies_the_predictive_autoscaler(self):
+        run = (SCRIPTS / "run.sh").read_text()
+        self.assertIn('predict-*)     replicas="${MIN_REPLICAS:-2}"; signal="${policy#predict-}"; scaler=predict ;;', run)
+        branch = run.split('elif [ "$scaler" = predict ]; then', 1)[1].split("elif", 1)[0]
+        self.assertIn('scripts/apply-predict.sh "$signal"', branch)
+
+    def test_it_waits_for_both_metrics_before_the_first_request(self):
+        run = (SCRIPTS / "run.sh").read_text()
+        branch = run.split('elif [ "$scaler" = predict ]; then', 1)[1].split("elif", 1)[0]
+        self.assertIn('@.type=="Pods"', branch)
+        self.assertIn('@.type=="External"', branch)
+        self.assertIn('for value in "${values[@]}"; do', run)
+        self.assertLess(run.index('for value in "${values[@]}"'), run.index("cluster-run --policy"))
+
+    def test_the_script_parses(self):
+        subprocess.run(["bash", "-n", str(SCRIPTS / "run.sh")], check=True)
