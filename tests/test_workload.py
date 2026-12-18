@@ -39,6 +39,32 @@ class RateTests(unittest.TestCase):
                 workload.from_dict(spec(schedule=bad))
 
 
+class ValidationTests(unittest.TestCase):
+    def test_a_missing_field_is_named(self):
+        data = spec()
+        del data["slo_ttft_s"], data["description"]
+        with self.assertRaisesRegex(ValueError, "needs description, slo_ttft_s"):
+            workload.from_dict(data)
+        with self.assertRaisesRegex(ValueError, "prompt_tokens needs sigma"):
+            workload.from_dict(spec(prompt_tokens={"median": 100, "max": 1000}))
+
+    def test_sizes_a_log_normal_cannot_draw_are_refused(self):
+        for size in ({"median": 0, "sigma": 0.5, "max": 100}, {"median": 100, "sigma": -1, "max": 100},
+                     {"median": 100, "sigma": 0.5, "max": 0}):
+            with self.subTest(size=size), self.assertRaisesRegex(ValueError, "output_tokens needs a positive median"):
+                workload.from_dict(spec(output_tokens=size))
+
+    def test_an_objective_of_zero_is_refused(self):
+        for slo in (0, -2):
+            with self.subTest(slo=slo), self.assertRaisesRegex(ValueError, "must be positive"):
+                workload.from_dict(spec(slo_ttft_s=slo))
+
+    def test_every_committed_workload_loads(self):
+        for path in sorted((ROOT / "workloads").glob("*.json")):
+            with self.subTest(path=path.name):
+                workload.load(path)
+
+
 class TraceTests(unittest.TestCase):
     def setUp(self):
         self.burst = workload.load(ROOT / "workloads/burst.json")

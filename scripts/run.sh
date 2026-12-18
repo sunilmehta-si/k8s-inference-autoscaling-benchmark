@@ -17,6 +17,19 @@ case "$policy" in
   external-*)    replicas="${MIN_REPLICAS:-2}"; signal="${policy#external-}"; scaler=external ;;
   *) echo "unknown policy '$policy': use static-N, hpa-SIGNAL, keda-SIGNAL or external-SIGNAL" >&2; exit 1 ;;
 esac
+# Refuse what the cluster cannot run before anything is deployed: a signal with no manifest (the cluster has no rps
+# rule), options or a label (the scripts read none, so the run would carry a label it did not run), a pool that is not a
+# number.
+if [ -n "$signal" ]; then
+  manifests=deploy/$scaler; [ "$scaler" = external ] && manifests=deploy/hpa-external
+  if [[ "$signal" == *[:=,]* ]] || [ ! -f "$manifests/$signal.yaml" ]; then
+    echo "the cluster cannot run '$policy': it runs ${scaler}-SIGNAL with no options, for a SIGNAL in $manifests/" >&2
+    exit 1
+  fi
+elif [[ ! "$replicas" =~ ^[1-9][0-9]*$ ]]; then
+  echo "the cluster cannot run '$policy': a static pool is static-N with N a number of pods" >&2
+  exit 1
+fi
 export STARTUP_S="${STARTUP_S:-45}"
 
 scripts/deploy-servers.sh "$replicas"
