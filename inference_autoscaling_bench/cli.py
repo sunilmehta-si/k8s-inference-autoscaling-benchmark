@@ -32,7 +32,8 @@ def cmd_policies(args) -> int:
     for name, (_, target) in SIGNALS.items():
         print(f"{'external-' + name:<24}the HPA on the sum of {name} from prometheus-adapter: KEDA's arithmetic, the adapter's path")
     for name in SIGNALS:
-        print(f"{'predict-' + name:<24}the HPA on {name}, scaling for the request rate forecast one pod startup ahead (model only)")
+        where = "model and cluster" if name in forecaster.CLUSTER_SIGNALS else "model only"
+        print(f"{'predict-' + name:<24}the HPA on {name}, scaling for the request rate forecast one pod startup ahead ({where})")
     print("\nA spec is [label=]policy[:key=value,...]. Keys: target, down, up_window, tolerance, up_pods, up_percent, startup, min, sync, route, lag, scrape;"
           "\npredict- also takes horizon, alpha, beta, floor and hop.")
     return 0

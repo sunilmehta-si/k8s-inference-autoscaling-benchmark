@@ -161,3 +161,13 @@ class ForecasterCommandTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(cli.main(["forecaster", "--horizon", "-5"]), 1)
         self.assertIn("horizon", err.getvalue())
+
+
+class PoliciesWhereTests(unittest.TestCase):
+    def test_policies_says_which_predictive_policies_run_on_the_cluster(self):
+        code, out, _ = run_cli("policies")
+        self.assertEqual(code, 0)
+        for signal in ("concurrency", "queue", "utilization"):
+            line = next(l for l in out.splitlines() if l.startswith(f"predict-{signal} "))
+            self.assertIn("(model and cluster)", line)
+        self.assertIn("(model only)", next(l for l in out.splitlines() if l.startswith("predict-rps ")))
