@@ -120,6 +120,43 @@ def keda_section(doc: dict) -> list[str]:
     return [line for challenger, baseline in MATCHUPS for line in matchup_section(doc, challenger, baseline)]
 
 
+def true_rate(arrivals: list[float], t: float, window_s: float = 30.0) -> float:
+    """Requests per second that arrived in the window before second `t`, from the trace: what the forecaster's measured
+    rate would be with no metrics path at all."""
+    span = min(t, window_s)
+    if span <= 0:
+        return 0.0
+    return sum(1 for a in arrivals if t - span < a <= t) / span
+
+
+def rate_delay(rows: list[list], arrivals: list[float], duration_s: float, max_delay_s: int = 60,
+               window_s: float = 30.0) -> tuple[int, float] | None:
+    """How far the forecaster's measured rate trails the trace: the delay in whole seconds (0 to max_delay_s) at which
+    the trace's own trailing rate best matches it (least mean absolute difference), and that difference. Only the
+    forecaster's looks within the workload, with a rate, count. None when there are fewer than three."""
+    looks = [(t, rate) for t, rate, *_ in rows if rate is not None and 0 <= t <= duration_s]
+    if len(looks) < 3:
+        return None
+    best = None
+    for delay in range(max_delay_s + 1):
+        error = statistics.mean(abs(rate - true_rate(arrivals, t - delay, window_s)) for t, rate in looks)
+        if best is None or error < best[1] - 1e-12:
+            best = (delay, error)
+    return best
+
+
+def forecast_led(hpa_rows: list[list], columns: list[str], signal: str, duration_s: float) -> float | None:
+    """The share of the HPA's reads, within the workload, in which the forecast was above the signal it scales: the
+    reads in which the forecast, not the signal, could have set the count. None when there are none."""
+    if signal not in columns or f"forecast_{signal}" not in columns:
+        return None
+    i, j = columns.index(signal), columns.index(f"forecast_{signal}")
+    reads = [r for r in hpa_rows if 0 <= r[0] <= duration_s and r[i] is not None and r[j] is not None]
+    if not reads:
+        return None
+    return sum(1 for r in reads if r[j] > r[i]) / len(reads)
+
+
 def load_cluster_runs(directory: str | Path) -> list[dict]:
     runs = [json.loads(p.read_text()) for p in sorted(Path(directory).glob("**/*.json"))]
     runs = [r for r in runs if r.get("summary", {}).get("source") == "cluster"]

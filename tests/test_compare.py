@@ -321,3 +321,33 @@ class PredictHopTests(unittest.TestCase):
         job = monitoring[monitoring.index("job_name: forecaster"):].split("job_name", 2)
         self.assertNotIn("scrape_interval", job[0] + job[1])   # the global interval, which SCRAPE_S is
         self.assertEqual(float(re.search(r"scrape_interval: (\d+)s", monitoring).group(1)), compare.SCRAPE_S)
+
+
+class ForecastCheckTests(unittest.TestCase):
+    def test_the_true_rate_is_the_traces_trailing_window(self):
+        arrivals = [1.0, 2.0, 3.0, 31.0, 32.0]
+        self.assertEqual(compare.true_rate(arrivals, 10.0), 0.3)       # 3 in the first 10 s
+        self.assertAlmostEqual(compare.true_rate(arrivals, 32.0), 3 / 30)   # 3.0, 31.0 and 32.0: 2.0 is not after 2.0
+        self.assertEqual(compare.true_rate(arrivals, 0.0), 0.0)
+
+    def test_a_rate_measured_late_is_found_late(self):
+        # a ramp of arrivals; the "forecaster" reports the true rate as it was 20 s earlier
+        arrivals, t = [], 0.0
+        while t < 300:
+            rate = 2.0 + t / 30.0
+            t += 1.0 / rate
+            arrivals.append(t)
+        rows = [[float(x), compare.true_rate(arrivals, x - 20), None, None] for x in range(30, 300, 15)]
+        delay, error = compare.rate_delay(rows, arrivals, 300)
+        self.assertEqual(delay, 20)
+        self.assertLess(error, 1e-9)
+
+    def test_too_few_looks_is_none(self):
+        self.assertIsNone(compare.rate_delay([[10.0, 1.0, None, None], [20.0, None, None, None]], [1.0], 60))
+
+    def test_the_share_of_reads_where_the_forecast_led(self):
+        columns = ["t", "concurrency", "forecast_concurrency"]
+        rows = [[-5.0, 1.0, 9.0], [5.0, 3.0, 4.0], [10.0, 5.0, 4.0], [15.0, 6.0, None], [20.0, 2.0, 2.5], [999.0, 0.0, 9.0]]
+        self.assertAlmostEqual(compare.forecast_led(rows, columns, "concurrency", 60), 2 / 3)
+        self.assertIsNone(compare.forecast_led(rows, ["t", "queue"], "concurrency", 60))
+        self.assertIsNone(compare.forecast_led([], columns, "concurrency", 60))
