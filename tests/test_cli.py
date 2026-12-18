@@ -171,3 +171,12 @@ class PoliciesWhereTests(unittest.TestCase):
             line = next(l for l in out.splitlines() if l.startswith(f"predict-{signal} "))
             self.assertIn("(model and cluster)", line)
         self.assertIn("(model only)", next(l for l in out.splitlines() if l.startswith("predict-rps ")))
+
+
+class PredictDocsTests(unittest.TestCase):
+    def test_the_cluster_docs_link_every_file_of_the_predictive_path(self):
+        docs = (ROOT / "docs" / "cluster.md").read_text()
+        self.assertIn("## The forecast beside the HPA", docs)
+        for target in ("../deploy/forecaster.yaml", "../scripts/apply-predict.sh", "../deploy/hpa-predict"):
+            self.assertIn(f"]({target})", docs)
+            self.assertTrue((ROOT / "docs" / target).resolve().exists(), target)

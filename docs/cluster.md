@@ -73,6 +73,41 @@ on every seed and the external HPA between them, and moved KEDA's own runs by 3.
 goodput moves this much from one dispatch to the next, so a difference between paths needs more seeds and more than one
 dispatch before it is claimed.
 
+## The forecast beside the HPA
+
+A `predict-` policy runs the model's predictive policy on the real controller, without a controller of its own. A
+forecasting controller publishes the forecast as a metric, and the HPA reads it as a second metric beside the signal:
+
+```
+Prometheus <── forecaster (Deployment `forecaster`): every 15 s, each pod's finished requests and requests in the system
+    │               → arrivals → the rate over 30 s → Holt's forecast one pod startup ahead
+    │               → iab_forecast_SIGNAL = the signal's sum × (rate ahead / rate now), on /metrics
+    └── scrape ──> prometheus-adapter: forecast_SIGNAL (external) ──┐
+                   prometheus-adapter: SIGNAL (pods) ───────────────┴──> HPA `sim`: the larger of the two ──> Deployment `sim`
+```
+
+- **The arrival rate is counted, not read.** vLLM exports no counter of requests that arrived, so the forecaster counts
+  them from the two series it does export: between two looks at a pod, arrivals are the requests it finished
+  (`vllm:request_success_total`) plus the change in requests running or waiting. A new pod brings all of its own, and a
+  pod that is gone is left out.
+- **The arithmetic is the model's.** The forecaster calls the same function the model's policy does
+  (`policies.scaled`), with the same forecaster, horizon (the pod startup), `alpha` and `beta`; a unit test runs the
+  two side by side and gets the same values at every sync.
+- **The HPA does the rest.** With two metrics it works out a count for each and asks for the larger, then applies its
+  bounds, windows and scale-up limit: the model's `max(reactive, predicted)` through `_remember`, step by step. The
+  forecast is an external metric with the signal's own target per pod, so the HPA asks for ceil(forecast / target), as
+  the model does. Before the first look, or with nothing arriving, the forecast is 0 and the signal alone decides.
+- **The forecast is older than the signal.** It is computed from what Prometheus holds, then waits for Prometheus to
+  scrape the forecaster before the adapter can serve it. The scraped model of a `predict-` run includes that extra scrape
+  (`hop=15`); `iab compare` reports how late each run's forecaster saw the rate against the run's own trace.
+
+The forecaster needs no Kubernetes API access ([`deploy/forecaster.yaml`](../deploy/forecaster.yaml) mounts no service
+account token): it asks Prometheus and serves `/metrics`. [`scripts/apply-predict.sh`](../scripts/apply-predict.sh)
+deploys a fresh one for each run, registers the adapter for external metrics (refusing a cluster with KEDA), and applies
+[`deploy/hpa-predict/SIGNAL.yaml`](../deploy/hpa-predict). The cluster workflow's smoke job checks every hop with no
+load, and each pull request replays the smoke workload through `predict-concurrency`. A `predict-` run records what the
+forecaster published (`forecasts`) and what the HPA read for both metrics (`hpa_metrics`), every 5 s.
+
 ## What differs from the simulation
 
 These are the differences a cluster run can show, and why a comparison is worth making:
