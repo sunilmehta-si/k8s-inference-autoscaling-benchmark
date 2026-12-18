@@ -14,6 +14,7 @@ own; a pod that is gone is left out, since what it finished after the last look 
 from __future__ import annotations
 
 import json
+import math
 import sys
 import threading
 import time
@@ -105,7 +106,9 @@ def query(prometheus: str, promql: str, by: str = "pod", fetch: Fetch = http_get
     values = {}
     for series in body["data"]["result"]:
         key = series.get("metric", {}).get(by, "")
-        values[key] = float(series["value"][1])
+        value = float(series["value"][1])
+        if math.isfinite(value):   # Prometheus writes NaN for 0/0 and Inf for x/0; neither is a count
+            values[key] = value
     return values
 
 

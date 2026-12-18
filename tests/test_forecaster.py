@@ -375,3 +375,20 @@ class ServeTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class NonFiniteTests(unittest.TestCase):
+    def test_nan_and_inf_series_are_left_out(self):
+        import json as _json
+        from inference_autoscaling_bench.forecaster import query
+        body = _json.dumps({"status": "success", "data": {"resultType": "vector", "result": [
+            {"metric": {"pod": "a"}, "value": [0, "NaN"]}, {"metric": {"pod": "b"}, "value": [0, "+Inf"]},
+            {"metric": {"pod": "c"}, "value": [0, "4"]}]}}).encode()
+        self.assertEqual(query("http://p:9090", "x", fetch=lambda url: body), {"c": 4.0})
+
+    def test_a_signal_with_a_nan_pod_still_sums_the_rest(self):
+        from inference_autoscaling_bench.forecaster import look
+        from inference_autoscaling_bench import forecaster as f
+        answers = cluster_answers({"a": 1}, {"a": 1}, concurrency=(3,))
+        answers[f.SIGNAL % ("concurrency", f.NAMESPACE)].append(({"pod": "nan-pod"}, "NaN"))
+        self.assertEqual(look("http://p:9090", fetch=FakePrometheus(answers)).signals["concurrency"], 3.0)
