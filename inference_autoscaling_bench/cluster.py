@@ -175,7 +175,8 @@ def client_summary(results: list[Result]) -> dict:
     return {
         "requests": len(results), "answered": len(answered), "failed": len(results) - len(answered),
         "lateness_p95_s": percentile(sorted(r.lateness_s for r in results), 0.95) if results else 0.0,
-        "prompt_tokens_requested": sum(r.requested_prompt_tokens for r in results),
+        # Both pairs over the answered requests only: a failed request has no count from the server to set beside it.
+        "prompt_tokens_requested": sum(r.requested_prompt_tokens for r in answered),
         "prompt_tokens_counted": sum(r.prompt_tokens or 0 for r in answered),
         "output_tokens_requested": sum(r.requested_output_tokens for r in answered),
         "output_tokens_counted": sum(r.completion_tokens or 0 for r in answered),

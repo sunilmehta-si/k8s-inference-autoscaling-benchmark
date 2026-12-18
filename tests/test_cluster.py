@@ -221,6 +221,12 @@ class ClientSummaryTests(unittest.TestCase):
         results = [Result(i, float(i), float(i), 100, 10, 200, 0.1, 1.0, 10, 100, 10) for i in range(20)]
         self.assertAlmostEqual(cluster.client_summary(results)["lateness_p95_s"], 18.05)   # 19 was the slowest of 20
 
+    def test_tokens_requested_and_counted_are_both_over_the_answered_requests(self):
+        results = [Result(0, 0.0, 0.0, 100, 10, 200, 0.1, 1.0, 10, 104, 10), failed(1)]
+        summary = cluster.client_summary(results)
+        self.assertEqual((summary["prompt_tokens_requested"], summary["prompt_tokens_counted"]), (100, 104))
+        self.assertEqual((summary["output_tokens_requested"], summary["output_tokens_counted"]), (10, 10))
+
     def test_no_results_have_no_lateness(self):
         self.assertEqual(cluster.client_summary([])["lateness_p95_s"], 0.0)
 
