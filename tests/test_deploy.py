@@ -457,3 +457,23 @@ class PredictRunTests(unittest.TestCase):
 
     def test_the_script_parses(self):
         subprocess.run(["bash", "-n", str(SCRIPTS / "run.sh")], check=True)
+
+
+class PredictSmokeTests(unittest.TestCase):
+    def test_the_cluster_workflow_smoke_tests_the_predictive_path_after_building_its_image(self):
+        text = (ROOT / ".github/workflows/cluster.yml").read_text()
+        smoke = text.split("keda-smoke:", 1)[0]
+        self.assertIn("run: scripts/smoke-predict.sh", smoke)
+        self.assertLess(smoke.index("scripts/build-client.sh"), smoke.index("scripts/smoke-predict.sh"))
+        self.assertLess(smoke.index("scripts/smoke-external.sh"), smoke.index("scripts/smoke-predict.sh"))
+
+    def test_the_smoke_test_checks_every_hop(self):
+        text = (SCRIPTS / "smoke-predict.sh").read_text()
+        for hop in ("scripts/apply-predict.sh concurrency", "iab_forecast_looks_total",
+                    "external.metrics.k8s.io/v1beta1/namespaces/$NS/forecast_concurrency", 'hpa_reads_both'):
+            self.assertIn(hop, text)
+
+    def test_the_smoke_workflow_runs_when_the_package_changes(self):
+        # the forecaster is the package, so a change to it must prove the predictive path again
+        text = (ROOT / ".github/workflows/cluster.yml").read_text()
+        self.assertIn('"inference_autoscaling_bench/**"', text)

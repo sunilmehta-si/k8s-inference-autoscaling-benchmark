@@ -1,14 +1,15 @@
 name: cluster
 
 # Brings up a kind cluster with the model servers, Prometheus and prometheus-adapter, and checks that a real Horizontal
-# Pod Autoscaler can read the signal end to end, through the adapter and, on a second cluster, through KEDA. Only the
-# deploy files and scripts can break it, so only they trigger it.
+# Pod Autoscaler can read the signal end to end, through the adapter, beside the forecaster's forecast and, on a second
+# cluster, through KEDA. The deploy files, the scripts and the package (the forecaster runs from it) can break it, so
+# only they trigger it.
 on:
   pull_request:
-    paths: ["deploy/**", "scripts/**", ".github/workflows/cluster.yml"]
+    paths: ["deploy/**", "scripts/**", "inference_autoscaling_bench/**", "Dockerfile", ".github/workflows/cluster.yml"]
   push:
     branches: [main]
-    paths: ["deploy/**", "scripts/**", ".github/workflows/cluster.yml"]
+    paths: ["deploy/**", "scripts/**", "inference_autoscaling_bench/**", "Dockerfile", ".github/workflows/cluster.yml"]
   workflow_dispatch:
 
 defaults:
@@ -51,6 +52,10 @@ jobs:
         run: scripts/smoke.sh
       - name: The adapter's external path, end to end
         run: scripts/smoke-external.sh
+      - name: The forecaster's image
+        run: scripts/build-client.sh
+      - name: The predictive path, end to end
+        run: scripts/smoke-predict.sh
       - name: Cluster state on failure
         if: failure()
         run: |
