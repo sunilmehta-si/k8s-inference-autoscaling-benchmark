@@ -45,6 +45,8 @@ def cmd_trace(args) -> int:
     outputs = [r.output_tokens for r in trace]
     print(f"{w.name}: {len(trace):,} requests in {w.duration_s:g} s (the schedule expects {w.expected_requests:,.0f}), "
           f"peak {w.peak_rate:g} requests/s")
+    if not trace:
+        return 0
     print(f"prompt tokens: median {statistics.median(prompts):,.0f}, mean {statistics.mean(prompts):,.0f}, max {max(prompts):,}")
     print(f"output tokens: median {statistics.median(outputs):,.0f}, mean {statistics.mean(outputs):,.0f}, max {max(outputs):,}")
     return 0

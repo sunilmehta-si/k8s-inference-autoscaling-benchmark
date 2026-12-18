@@ -21,6 +21,8 @@ def percentile(sorted_values: list[float], q: float) -> float:
 
 
 def summarize(run: Run, workload: Workload) -> dict:
+    if not run.ttft:
+        raise ValueError(f"the {workload.name} trace has no requests to measure: its rate is too low for its duration")
     ttft = sorted(run.ttft)
     slo = workload.slo_ttft_s
     good = sum(1 for x in run.ttft if x <= slo)

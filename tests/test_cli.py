@@ -29,6 +29,19 @@ class CommandTests(unittest.TestCase):
             self.assertIn(f"keda-{signal}", out)
             self.assertIn(f"external-{signal}", out)
 
+    def test_a_workload_too_thin_for_one_request_is_explained(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            thin = Path(tmp, "thin.json")
+            data = json.loads(Path(SMOKE).read_text())
+            data.update(duration_s=10, schedule=[[0, 0.01], [10, 0.01]])
+            thin.write_text(json.dumps(data))
+            code, out, _ = run_cli("trace", str(thin))
+            self.assertEqual(code, 0)
+            self.assertIn("0 requests in 10 s", out)
+            code, _, err = run_cli("run", str(thin), "-p", "static-2")
+            self.assertEqual(code, 1)
+            self.assertIn("has no requests to measure", err)
+
     def test_a_matrix_of_no_runs_is_refused_before_anything_is_written(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, _, _ = run_cli("matrix", SMOKE, "-p", "static-2", "--runs", "0", "--out", f"{tmp}/out")
