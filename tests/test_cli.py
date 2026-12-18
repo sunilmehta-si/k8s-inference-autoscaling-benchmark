@@ -128,6 +128,12 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(((out / "README.md").read_text(), (out / "chart.svg").read_text()), first)
             self.assertEqual(results.read(out)["title"], "smoke")
 
+    def test_a_last_period_shorter_than_the_others_has_its_own_rate(self):
+        from inference_autoscaling_bench.workload import Request
+        arrivals = [Request(i, 0.5 + i, 1, 1) for i in range(40)]   # one a second for 40 s: 15 s, 15 s, then 10 s
+        self.assertEqual(results.demand_series(arrivals, 40), [[7.5, 1.0], [22.5, 1.0], [35.0, 1.0]])
+        self.assertEqual(results.demand_series(arrivals[:10], 10), [[5.0, 1.0]])   # shorter than one period
+
     def test_demand_series_counts_arrivals_per_second_in_each_sync_period(self):
         from inference_autoscaling_bench.workload import Request
         series = results.demand_series([Request(0, 1.0, 1, 1), Request(1, 14.9, 1, 1), Request(2, 16.0, 1, 1)], 45)
