@@ -21,12 +21,26 @@
   model's prediction with the cluster's settings on the 120 s and 300 s ramps, committed before the first cluster run.
 - `iab compare` sets the predictive HPA against the HPA on the same signal, and reports each predict- run's forecaster:
   how late it saw the rate against the run's own trace, its looks, and how often the HPA read a forecast above the signal.
+- `results/predictive-cluster/ramp-300` and `ramp-120`: `hpa-concurrency` against `predict-concurrency` on the kind
+  cluster, seeds 1 to 3, two dispatches each, as the methodology fixed before the first run. On the 300 s ramp the
+  predictive HPA served more requests in time on every seed of both dispatches (91.9% against 89.5%, then 93.2% against
+  90.6%) with a shorter tail; on the 120 s ramp goodput did not separate, as the model with the hop predicted, and the
+  tail was shorter on every seed. The forecaster saw the rate 7 to 15 s late and failed no look. The README's new
+  section and docs/cluster.md say so, and tests hold every number.
+- `compare.verdict` and `iab verdict`: the methodology's rule for a claim on the cluster (better, or worse, on every
+  seed of every dispatch; one dispatch is never a claim) as code, which the README's claims are tested against.
 
 ### Changed
 - The forecast's scaling arithmetic is one function, `policies.scaled`, which the model's policy and the forecaster
   share; every committed dataset regenerates byte for byte.
 - The cluster workflow's smoke job also runs when the package or the Dockerfile changes, since the forecaster is built
   from them.
+- The README's status and the methodology's limits say the predictive policy runs on the cluster, for requests in the
+  system, and what is not built yet.
+
+### Fixed
+- The workload link in every results README two folders down (26 of them) pointed one folder too high; both report
+  generators now write it relative to the folder, and a test follows every link.
 
 ## [0.8.1] - 2026-12-03
 
