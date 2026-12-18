@@ -312,3 +312,53 @@ class ScaledTests(unittest.TestCase):
         policy.forecaster.update(15, 10.0)
         ahead = scaled(36.0, 10.0, policy.forecaster.forecast(45))
         self.assertEqual(policy.predict(obs), math.ceil(ahead / 6.0))
+
+
+class HopTests(unittest.TestCase):
+    @staticmethod
+    def rising(policy, syncs=6):
+        asked = []
+        for i in range(syncs):
+            t = 15.0 * (i + 1)
+            rate = 4.0 + 2.0 * i
+            obs = Observation(now=t, ready=4, pending=0, running=24, queued=int(rate), slots=8, arrival_rate=rate)
+            policy.forecaster.update(t, rate)
+            asked.append(policy.predict(obs))
+        return asked
+
+    def test_no_hop_is_the_policy_as_it_was(self):
+        self.assertEqual(self.rising(Predictive("concurrency", hop_s=0)), self.rising(Predictive("concurrency")))
+
+    def test_with_a_hop_of_one_sync_it_acts_on_the_previous_syncs_forecast(self):
+        now = self.rising(Predictive("concurrency"))
+        hopped = self.rising(Predictive("concurrency", hop_s=15))
+        self.assertIsNone(hopped[0])   # nothing has reached it yet
+        # the scaled metric is a sync late; the pod count it is compared with is not, so compare the values
+        plain = Predictive("concurrency")
+        late = Predictive("concurrency", hop_s=15)
+        values_now, values_late = [], []
+        for i in range(4):
+            t, rate = 15.0 * (i + 1), 4.0 + 2.0 * i
+            obs = Observation(now=t, ready=4, pending=0, running=24, queued=int(rate), slots=8, arrival_rate=rate)
+            for policy, values in ((plain, values_now), (late, values_late)):
+                policy.forecaster.update(t, rate)
+                values.append(policy._delivered(t, scaled(policy.metric(obs), rate, policy.forecaster.forecast(45))))
+        self.assertEqual(values_late[1:], values_now[:-1])
+        self.assertNotEqual(now, hopped)
+
+    def test_a_hop_between_syncs_waits_for_the_next(self):
+        policy = Predictive("concurrency", hop_s=20)
+        self.assertIsNone(policy._delivered(15, 1.0))
+        self.assertIsNone(policy._delivered(30, 2.0))    # 1.0 is 15 s old, not yet 20
+        self.assertEqual(policy._delivered(45, 3.0), 1.0)
+        self.assertEqual(policy._delivered(60, 4.0), 2.0)
+
+    def test_a_negative_hop_is_refused(self):
+        with self.assertRaises(ValueError):
+            Predictive("concurrency", hop_s=-1)
+
+    def test_the_spec_takes_hop(self):
+        from inference_autoscaling_bench.spec import parse
+        self.assertEqual(parse("predict-concurrency:hop=15").make().hop_s, 15.0)
+        with self.assertRaises(ValueError):
+            parse("hpa-concurrency:hop=15")

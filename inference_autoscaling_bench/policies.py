@@ -167,13 +167,19 @@ def scaled(metric: float, rate: float, rate_ahead: float) -> float | None:
 
 class Predictive(Hpa):
     def __init__(self, signal: str, horizon_s: float = 45.0, alpha: float = 0.5, beta: float = 0.3,
-                 floor: bool = True, name: str | None = None, **hpa):
+                 floor: bool = True, name: str | None = None, hop_s: float = 0.0, **hpa):
         if horizon_s < 0:
             raise ValueError("the horizon cannot be negative")
+        if hop_s < 0:
+            raise ValueError("the hop cannot be negative")
         super().__init__(signal, name=name or f"predict-{signal}", **hpa)
         self.horizon_s = horizon_s
         self.forecaster = Holt(alpha, beta)
         self.floor = floor   # never ask for fewer pods than the HPA would
+        # The forecast reaches the controller this long after it is made, as on the cluster, where Prometheus scrapes the
+        # forecaster's published value: the controller acts on the latest forecast at least hop_s old.
+        self.hop_s = hop_s
+        self.published: deque[tuple[float, float | None]] = deque()
 
     def decide(self, obs: Observation, bounds: Bounds) -> int | None:
         self.forecaster.update(obs.now, obs.arrival_rate)
@@ -191,7 +197,8 @@ class Predictive(Hpa):
     def predict(self, obs: Observation) -> int | None:
         """The pods the metric forecast `horizon_s` ahead needs at the target (the current count when that is within the
         tolerance), or None when nothing is arriving, so there is no growth to scale by."""
-        ahead = scaled(self.metric(obs), obs.arrival_rate, self.forecaster.forecast(self.horizon_s))
+        ahead = self._delivered(obs.now, scaled(self.metric(obs), obs.arrival_rate,
+                                                self.forecaster.forecast(self.horizon_s)))
         if ahead is None:
             return None
         needed = ahead / self.target
@@ -199,3 +206,17 @@ class Predictive(Hpa):
         if current and abs(needed / current - 1) <= self.tolerance:
             return current
         return math.ceil(needed)
+
+    def _delivered(self, now: float, ahead: float | None) -> float | None:
+        """The scaled metric the controller sees at `now`: the one made now, or with a hop, the latest made at least
+        hop_s earlier (None before there is one)."""
+        if not self.hop_s:
+            return ahead
+        self.published.append((now, ahead))
+        delivered = None
+        while self.published and now - self.published[0][0] >= self.hop_s:
+            delivered = self.published.popleft()
+        if delivered is not None:
+            self.published.appendleft(delivered)   # keep it: it stays the latest delivered until a newer one is old enough
+            return delivered[1]
+        return None

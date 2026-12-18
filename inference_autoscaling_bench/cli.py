@@ -34,7 +34,7 @@ def cmd_policies(args) -> int:
     for name in SIGNALS:
         print(f"{'predict-' + name:<24}the HPA on {name}, scaling for the request rate forecast one pod startup ahead (model only)")
     print("\nA spec is [label=]policy[:key=value,...]. Keys: target, down, up_window, tolerance, up_pods, up_percent, startup, min, sync, route, lag, scrape;"
-          "\npredict- also takes horizon, alpha, beta and floor.")
+          "\npredict- also takes horizon, alpha, beta, floor and hop.")
     return 0
 
 
