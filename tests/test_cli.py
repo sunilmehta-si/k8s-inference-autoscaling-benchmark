@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -196,3 +197,14 @@ class VerdictCommandTests(unittest.TestCase):
         code, out, _ = run_cli("verdict", d, d, "--metric", "goodput")
         self.assertIn("goodput: better on every seed of every dispatch", out)
         self.assertNotIn("ttft_p95_ms", out)
+
+
+class ClusterDocResultsTests(unittest.TestCase):
+    def test_the_cluster_docs_quote_the_dispatches_and_the_verdict_command_runs(self):
+        docs = " ".join((ROOT / "docs" / "cluster.md").read_text().split())
+        self.assertIn("(91.9% against 89.5%, then 93.2% against 90.6%, at the median)", docs)
+        self.assertIn("failed no look in any of the 12 runs", docs)
+        command = re.search(r"`(iab verdict [^`]+)`", docs).group(1).split()[1:]
+        code, out, _ = run_cli(*[str(ROOT / a) if a.startswith("results/") else a for a in command])
+        self.assertEqual(code, 0)
+        self.assertIn("goodput: better on every seed of every dispatch", out)

@@ -108,6 +108,19 @@ deploys a fresh one for each run, registers the adapter for external metrics (re
 load, and each pull request replays the smoke workload through `predict-concurrency`. A `predict-` run records what the
 forecaster published (`forecasts`) and what the HPA read for both metrics (`hpa_metrics`), every 5 s.
 
+What it showed, against `hpa-concurrency` on seeds 1 to 3, two dispatches of each ramp
+([results/predictive-cluster](../results/predictive-cluster)):
+
+- **The 300 s ramp:** more requests in time on every seed of both dispatches (91.9% against 89.5%, then 93.2% against
+  90.6%, at the median) and a shorter tail on every seed, as the model predicted; cost did not separate.
+- **The 120 s ramp:** no goodput difference held (better on 1 seed, then on 2), as the model with the forecast's scrape
+  predicted, and a shorter tail on every seed of both.
+- **The forecaster:** it saw the arrival rate 7 to 15 s late through Prometheus, failed no look in any of the 12 runs,
+  and the HPA read a forecast above the signal in 45% to 55% of its reads.
+
+`iab verdict results/predictive-cluster/ramp-300/dispatch-1 results/predictive-cluster/ramp-300/dispatch-2` applies the
+methodology's rule (better on every seed of every dispatch) to the committed dispatches.
+
 ## What differs from the simulation
 
 These are the differences a cluster run can show, and why a comparison is worth making:
