@@ -29,6 +29,12 @@ class CommandTests(unittest.TestCase):
             self.assertIn(f"keda-{signal}", out)
             self.assertIn(f"external-{signal}", out)
 
+    def test_a_matrix_of_no_runs_is_refused_before_anything_is_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, _ = run_cli("matrix", SMOKE, "-p", "static-2", "--runs", "0", "--out", f"{tmp}/out")
+            self.assertIn("--runs must be at least 1", str(code))
+            self.assertFalse(Path(tmp, "out").exists())
+
     def test_bounds_the_hpa_would_refuse_are_refused(self):
         for argv in (("--min-replicas", "5", "--max-replicas", "3"), ("--min-replicas", "0")):
             with self.subTest(argv=argv):

@@ -63,6 +63,8 @@ def cmd_run(args) -> int:
 
 
 def cmd_matrix(args) -> int:
+    if args.runs < 1:
+        raise SystemExit(f"iab: --runs must be at least 1, not {args.runs}")
     w = workloads.load(args.workload)
     specs = _specs([with_route(t, args.route) for t in args.policy] if args.route else args.policy)
     bounds = Bounds(args.min_replicas, args.max_replicas)
