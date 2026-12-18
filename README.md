@@ -41,7 +41,9 @@ first-token objective:
 - **Scaling ahead of the load helps only where the ramp is slow enough.** A policy that scales for the request rate
   forecast one pod startup ahead serves 98.4% in time on a five-minute ramp, against 94.6% for the HPA, in every run
   and mostly for less; on the 30 s ramp the HPA already asks for more pods than its scale-up limit allows, so the
-  forecast changes almost nothing, and standing headroom wins ([below](#scaling-ahead-of-the-load)).
+  forecast changes almost nothing, and standing headroom wins ([below](#scaling-ahead-of-the-load)). On the cluster,
+  a forecasting controller beside the real HPA served more in time than the HPA on every seed of two dispatches of
+  the five-minute ramp, as the model predicted ([below](#the-forecast-on-the-cluster)).
 - **A shorter scale-down window saves a lot and costs a lot.** A 30 second window cuts cost by 41% and flaps 16 times,
   and goodput falls from 80.3% to 64.1%.
 

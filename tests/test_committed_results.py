@@ -1212,3 +1212,10 @@ class PredictiveClusterReadmeTests(unittest.TestCase):
     def test_the_status_says_the_controller_is_built_and_what_is_not(self):
         self.assertNotIn("so the predictive policy is not checked against the real thing", FLAT)
         self.assertIn("a forecasting controller that runs it beside the real HPA on the cluster", FLAT)
+
+
+class ShortAnswerClusterTests(unittest.TestCase):
+    def test_the_short_answer_points_at_the_cluster_section_and_it_exists(self):
+        self.assertIn("served more in time than the HPA on every seed of two dispatches of the five-minute ramp", FLAT)
+        self.assertIn("](#the-forecast-on-the-cluster)", README)
+        self.assertIn("\n### The forecast on the cluster\n", README)
