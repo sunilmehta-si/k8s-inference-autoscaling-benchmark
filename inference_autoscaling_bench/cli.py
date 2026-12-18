@@ -149,6 +149,16 @@ def cmd_recompare(args) -> int:
     return 0
 
 
+def cmd_verdict(args) -> int:
+    docs = [compare.read(d) for d in args.directories]
+    for key in args.metric:
+        found = compare.verdict(docs, args.challenger, args.baseline, key)
+        counts = "; ".join(f"better on {d['better']}, worse on {d['worse']} of {d['seeds']} seeds"
+                           for d in found["dispatches"])
+        print(f"{args.challenger} against {args.baseline}, {key}: {found['verdict']} ({counts})")
+    return 0
+
+
 def cmd_report(args) -> int:
     results.render(args.directory, results.read(args.directory))
     print(f"rendered {Path(args.directory) / 'README.md'} and chart.svg")
@@ -226,11 +236,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--workload", required=True)
     p.set_defaults(func=cmd_recompare)
 
+    p = sub.add_parser("verdict", help="apply the methodology's rule to several dispatches of the same cluster comparison")
+    p.add_argument("directories", nargs="+", help="directories iab compare wrote, one per dispatch")
+    p.add_argument("--challenger", default="predict-concurrency")
+    p.add_argument("--baseline", default="hpa-concurrency")
+    p.add_argument("--metric", action="append", default=None, help="repeat; goodput, ttft_p95_ms and replica_seconds by default")
+    p.set_defaults(func=cmd_verdict)
+
     p = sub.add_parser("report", help="render README.md and chart.svg again from a dataset's runs.json")
     p.add_argument("directory")
     p.set_defaults(func=cmd_report)
 
     args = parser.parse_args(argv)
+    if getattr(args, "func", None) is cmd_verdict and not args.metric:
+        args.metric = ["goodput", "ttft_p95_ms", "replica_seconds"]
     try:
         return args.func(args)
     except (ValueError, OSError, RuntimeError) as err:

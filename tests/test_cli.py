@@ -180,3 +180,19 @@ class PredictDocsTests(unittest.TestCase):
         for target in ("../deploy/forecaster.yaml", "../scripts/apply-predict.sh", "../deploy/hpa-predict"):
             self.assertIn(f"]({target})", docs)
             self.assertTrue((ROOT / "docs" / target).resolve().exists(), target)
+
+
+class VerdictCommandTests(unittest.TestCase):
+    def test_one_committed_dispatch_is_no_claim(self):
+        code, out, _ = run_cli("verdict", str(ROOT / "results/predictive-cluster/ramp-300/dispatch-1"))
+        self.assertEqual(code, 0)
+        self.assertIn("predict-concurrency against hpa-concurrency, goodput: one dispatch: no claim "
+                      "(better on 3, worse on 0 of 3 seeds)", out)
+        self.assertIn("ttft_p95_ms:", out)
+        self.assertIn("replica_seconds:", out)
+
+    def test_a_dispatch_twice_reads_as_two(self):
+        d = str(ROOT / "results/predictive-cluster/ramp-300/dispatch-1")
+        code, out, _ = run_cli("verdict", d, d, "--metric", "goodput")
+        self.assertIn("goodput: better on every seed of every dispatch", out)
+        self.assertNotIn("ttft_p95_ms", out)
