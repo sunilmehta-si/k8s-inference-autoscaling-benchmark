@@ -13,7 +13,10 @@ own; a pod that is gone is left out, since what it finished after the last look 
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
+
+from .sim import RATE_WINDOW_S
 
 
 @dataclass(frozen=True)
@@ -25,13 +28,18 @@ class PodCount:
 class Arrivals:
     """A running count of the requests that arrived at the pods, from successive looks at their two series."""
 
-    def __init__(self):
+    def __init__(self, window_s: float = RATE_WINDOW_S):
+        if window_s <= 0:
+            raise ValueError("the rate window must be positive")
+        self.window_s = window_s
         self.total = 0.0
         self.previous: dict[str, PodCount] = {}
+        self.seen = False
+        self.history: deque[tuple[float, float]] = deque()   # (second, total arrivals by then)
 
     def observe(self, pods: dict[str, PodCount]) -> float:
         """Take a look at every pod; returns the arrivals since the previous look (0 for the first)."""
-        first = not self.previous and self.total == 0.0
+        first, self.seen = not self.seen, True
         arrived = 0.0
         for name, now in pods.items():
             before = self.previous.get(name)
@@ -48,3 +56,19 @@ class Arrivals:
         arrived = max(0.0, arrived)
         self.total += arrived
         return arrived
+
+    def rate(self, t: float, pods: dict[str, PodCount]) -> float | None:
+        """Look at the pods at second `t`, and return the arrival rate over the trailing window, as the model measures it
+        (requests per second over the last `window_s` seconds), or None until two looks span some time. With fewer
+        than `window_s` seconds of looks, the rate is over the time they span."""
+        if self.history and t <= self.history[-1][0]:
+            raise ValueError(f"looks must move forward in time: {t:g} s after {self.history[-1][0]:g} s")
+        self.observe(pods)
+        self.history.append((t, self.total))
+        # Keep the latest look at or before the window's start: the count over the window starts there.
+        while len(self.history) > 1 and self.history[1][0] <= t - self.window_s:
+            self.history.popleft()
+        start, counted = self.history[0]
+        if t == start:
+            return None
+        return (self.total - counted) / (t - start)

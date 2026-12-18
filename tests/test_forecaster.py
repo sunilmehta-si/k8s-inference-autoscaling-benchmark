@@ -39,3 +39,45 @@ class ArrivalsTests(unittest.TestCase):
         arrivals.observe({"a": PodCount(10, 8)})
         # in the system fell by more than finished rose: a sample from two different moments; nothing arrived
         self.assertEqual(arrivals.observe({"a": PodCount(11, 2)}), 0.0)
+
+
+class RateTests(unittest.TestCase):
+    def test_no_rate_from_one_look(self):
+        self.assertIsNone(Arrivals().rate(0, {"a": PodCount(0, 0)}))
+
+    def test_the_rate_is_over_the_trailing_window(self):
+        arrivals = Arrivals(window_s=30)
+        arrivals.rate(0, {"a": PodCount(0, 0)})
+        self.assertEqual(arrivals.rate(15, {"a": PodCount(150, 0)}), 10.0)    # 150 in 15 s, all the time there is
+        self.assertEqual(arrivals.rate(30, {"a": PodCount(450, 0)}), 15.0)    # 450 in 30 s
+        self.assertEqual(arrivals.rate(45, {"a": PodCount(750, 0)}), 20.0)    # 600 since 15 s
+        self.assertEqual(arrivals.rate(60, {"a": PodCount(750, 0)}), 10.0)    # 300 since 30 s
+
+    def test_looks_that_do_not_land_on_the_window_use_the_one_just_before_it(self):
+        arrivals = Arrivals(window_s=30)
+        arrivals.rate(0, {"a": PodCount(0, 0)})
+        arrivals.rate(14, {"a": PodCount(140, 0)})
+        arrivals.rate(29, {"a": PodCount(290, 0)})
+        # at 44 s the window starts at 14 s
+        self.assertEqual(arrivals.rate(44, {"a": PodCount(440, 0)}), 10.0)
+        self.assertEqual(arrivals.history[0][0], 14)
+
+    def test_requests_already_there_at_the_first_look_are_not_arrivals(self):
+        arrivals = Arrivals(window_s=30)
+        arrivals.rate(0, {"a": PodCount(1000, 8)})
+        self.assertEqual(arrivals.rate(10, {"a": PodCount(1050, 8)}), 5.0)
+
+    def test_a_first_look_at_no_pods_is_still_the_first(self):
+        arrivals = Arrivals()
+        arrivals.rate(0, {})
+        self.assertEqual(arrivals.rate(10, {"a": PodCount(20, 0)}), 2.0)   # a pod that came up after the first look
+
+    def test_time_moves_forward(self):
+        arrivals = Arrivals()
+        arrivals.rate(10, {})
+        with self.assertRaises(ValueError):
+            arrivals.rate(10, {})
+
+    def test_the_window_is_the_models(self):
+        from inference_autoscaling_bench.sim import RATE_WINDOW_S
+        self.assertEqual(Arrivals().window_s, RATE_WINDOW_S)
