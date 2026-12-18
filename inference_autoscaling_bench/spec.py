@@ -54,6 +54,8 @@ def parse(text: str, base: Replica = Replica()) -> Spec:
         key, eq, value = item.partition("=")
         if not eq or not value:
             raise ValueError(f"{item!r} in {text!r} is not key=value")
+        if key.strip() in params:   # the later one would win silently, and the label would still show both
+            raise ValueError(f"{key.strip()!r} is set twice in {text!r}")
         params[key.strip()] = value.strip()
     replica = base
     minimum = None

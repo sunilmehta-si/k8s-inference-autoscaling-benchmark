@@ -56,6 +56,11 @@ class ParseTests(unittest.TestCase):
             with self.subTest(spec=bad), self.assertRaisesRegex(ValueError, reason):
                 spec.parse(bad)
 
+    def test_an_option_given_twice_is_refused(self):
+        for text in ("hpa-queue:target=2,target=3", "static-4:startup=10,startup=20", "predict-rps:horizon=30, horizon=60"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "set twice"):
+                spec.parse(text)
+
 
 
 class KedaSpecTests(unittest.TestCase):
