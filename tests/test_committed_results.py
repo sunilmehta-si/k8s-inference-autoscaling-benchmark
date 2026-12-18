@@ -1099,3 +1099,23 @@ class WorkloadLinkTests(unittest.TestCase):
         self.assertEqual(report.workloads_link(ROOT / "results" / "keda" / "model"), "../../../workloads")
         self.assertEqual(report.workloads_link("/somewhere/else"), "../../workloads")
         self.assertEqual(report.workloads_link(None), "../../workloads")
+
+
+class PredictiveClusterRamp300FirstTests(unittest.TestCase):
+    DIR = ROOT / "results/predictive-cluster/ramp-300/dispatch-1"
+
+    def test_it_has_both_policies_on_seeds_1_to_3_and_regenerates(self):
+        from inference_autoscaling_bench import compare
+        doc = compare.read(self.DIR)
+        self.assertEqual(sorted((r["policy"], r["seed"]) for r in doc["rows"]),
+                         sorted((p, s) for p in ("hpa-concurrency", "predict-concurrency") for s in (1, 2, 3)))
+        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(doc, report.workloads_link(self.DIR)))
+        self.assertTrue(all(r["config"]["startup_s"] == 45 for r in doc["rows"]))
+
+    def test_the_forecast_served_more_in_time_on_every_seed(self):
+        from inference_autoscaling_bench import compare
+        doc = compare.read(self.DIR)
+        g = {(r["policy"], r["seed"]): r["cluster"]["goodput"] for r in doc["rows"]}
+        self.assertTrue(all(g[("predict-concurrency", s)] > g[("hpa-concurrency", s)] for s in (1, 2, 3)))
+        self.assertIn("| Goodput (TTFT within the objective) | 89.5% <sub>(89.1%–89.6%)</sub> | 91.9% <sub>(91.8%–92.2%)</sub> "
+                      "| +2.4 points | Predictive HPA better in 3, worse in 0 of 3 |", (self.DIR / "README.md").read_text())
