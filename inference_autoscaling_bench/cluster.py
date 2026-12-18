@@ -166,6 +166,22 @@ def _check_results_match(trace: list[Request], results: list[Result]) -> None:
                                f"and {request.output_tokens}: the client replayed another trace")
 
 
+def client_summary(results: list[Result]) -> dict:
+    """How the load client did: what it sent, what was answered, how late it fell behind the trace, and whether the
+    servers counted the tokens it asked for. The lateness p95 is the same interpolated percentile as every other p95."""
+    from .metrics import percentile
+
+    answered = [r for r in results if r.ok]
+    return {
+        "requests": len(results), "answered": len(answered), "failed": len(results) - len(answered),
+        "lateness_p95_s": percentile(sorted(r.lateness_s for r in results), 0.95) if results else 0.0,
+        "prompt_tokens_requested": sum(r.requested_prompt_tokens for r in results),
+        "prompt_tokens_counted": sum(r.prompt_tokens or 0 for r in answered),
+        "output_tokens_requested": sum(r.requested_output_tokens for r in answered),
+        "output_tokens_counted": sum(r.completion_tokens or 0 for r in answered),
+    }
+
+
 def job_state(runner: Runner, name: str = "client") -> str:
     """succeeded, failed or running."""
     status = json.loads(runner(["-n", NS, "get", "job", name, "-o", "json"])).get("status", {})
@@ -235,7 +251,6 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
     start_epoch, results = parse_client_output(log)
     run = build_run(spec.label, workload, trace, results, samples, start_epoch)
     summary = summarize(run, workload)
-    answered = [r for r in results if r.ok]
     summary.update({"policy": spec.label, "seed": seed, "source": "cluster"})
     return {
         "summary": summary,
@@ -243,14 +258,7 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
         "config": {"startup_s": float(os.environ.get("STARTUP_S", 45)), "min_replicas": int(os.environ.get("MIN_REPLICAS", 2)),
                    "max_replicas": int(os.environ.get("MAX_REPLICAS", 32)), "down_window_s": float(os.environ.get("DOWN_WINDOW_S", 300)),
                    "workload": workload.name},
-        "client": {
-            "requests": len(results), "answered": len(answered), "failed": len(results) - len(answered),
-            "lateness_p95_s": sorted(r.lateness_s for r in results)[int(len(results) * 0.95)] if results else 0.0,
-            "prompt_tokens_requested": sum(r.requested_prompt_tokens for r in results),
-            "prompt_tokens_counted": sum(r.prompt_tokens or 0 for r in answered),
-            "output_tokens_requested": sum(r.requested_output_tokens for r in answered),
-            "output_tokens_counted": sum(r.completion_tokens or 0 for r in answered),
-        },
+        "client": client_summary(results),
         "sampling": {"samples": len(samples), "failures": collector.failures, "period_s": period_s},
         "timeline": [list(row) for row in run.timeline],
         "events": [list(e) for e in run.events],

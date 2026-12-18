@@ -216,5 +216,14 @@ class ClientOutputTests(unittest.TestCase):
             cluster.parse_client_output("replaying\nboom\n")
 
 
+class ClientSummaryTests(unittest.TestCase):
+    def test_the_lateness_p95_is_the_interpolated_percentile_not_the_slowest_request(self):
+        results = [Result(i, float(i), float(i), 100, 10, 200, 0.1, 1.0, 10, 100, 10) for i in range(20)]
+        self.assertAlmostEqual(cluster.client_summary(results)["lateness_p95_s"], 18.05)   # 19 was the slowest of 20
+
+    def test_no_results_have_no_lateness(self):
+        self.assertEqual(cluster.client_summary([])["lateness_p95_s"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
