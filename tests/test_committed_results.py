@@ -94,9 +94,9 @@ class ReadmeTests(unittest.TestCase):
 
     def test_the_policy_table_lists_the_predictive_policy_and_its_options_parse(self):
         self.assertIn("| `predict-SIGNAL` |", README)
-        for option in ("`horizon`", "`alpha`", "`beta`", "`floor=none`"):
+        for option in ("`horizon`", "`alpha`", "`beta`", "`floor=none`", "`hop`"):
             self.assertIn(option, FLAT)
-        spec.parse("predict-concurrency:horizon=90,alpha=0.3,beta=0.1,floor=none")
+        spec.parse("predict-concurrency:horizon=90,alpha=0.3,beta=0.1,floor=none,hop=15")
 
     def test_the_short_answer_quotes_the_predictive_dataset(self):
         m = lambda p: statistics.median(r["goodput"] for r in results.read(ROOT / "results/predictive/ramp-300")["runs"] if r["policy"] == p) * 100
@@ -1064,3 +1064,20 @@ class PredictiveClaimTests(unittest.TestCase):
         self.assertIn("costs less in 6 of 8", release)
         self.assertEqual(self.tally("burst", "warm-12", "predict-concurrency"), (8, 0, 0))
         self.assertIn("`warm-12` wins every run", release)
+
+
+class PredictiveClusterModelTests(unittest.TestCase):
+    def test_the_prediction_has_the_runs_the_methodology_names(self):
+        for workload in ("ramp-120", "ramp-300"):
+            doc = results.read(ROOT / "results/predictive-cluster/model" / workload)
+            with self.subTest(workload=workload):
+                self.assertEqual({r["policy"] for r in doc["runs"]}, {"hpa-concurrency", "predict-concurrency", "predict-no-hop"})
+                self.assertEqual(sorted({r["seed"] for r in doc["runs"]}), list(range(1, 9)))
+                texts = {p["label"]: p["text"] for p in doc["policies"]}
+                self.assertIn("scrape=15,hop=15", texts["predict-concurrency"])
+                self.assertNotIn("hop=", texts["predict-no-hop"].partition(":")[2])   # the options, not the label
+
+    def test_the_methodology_fixes_the_check_before_the_runs(self):
+        text = " ".join((ROOT / "docs/methodology.md").read_text().split())
+        self.assertIn("The predictive HPA's cluster check was fixed before its first cluster run", text)
+        self.assertIn("on every seed of both dispatches", text)
