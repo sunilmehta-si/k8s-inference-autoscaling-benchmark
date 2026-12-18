@@ -42,7 +42,7 @@ def write(directory: str | Path, doc: dict) -> None:
 
 def render(directory: str | Path, doc: dict) -> None:
     directory = Path(directory)
-    (directory / "README.md").write_text(report.markdown(doc))
+    (directory / "README.md").write_text(report.markdown(doc, report.workloads_link(directory)))
     (directory / "chart.svg").write_text(chart.svg(doc))
 
 

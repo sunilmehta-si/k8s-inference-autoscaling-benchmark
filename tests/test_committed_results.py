@@ -37,7 +37,8 @@ class DatasetTests(unittest.TestCase):
         for name in DATASETS:
             with self.subTest(dataset=name):
                 doc = results.read(ROOT / "results" / name)
-                self.assertEqual((ROOT / "results" / name / "README.md").read_text(), report.markdown(doc))
+                self.assertEqual((ROOT / "results" / name / "README.md").read_text(),
+                                 report.markdown(doc, report.workloads_link(ROOT / "results" / name)))
                 self.assertEqual((ROOT / "results" / name / "chart.svg").read_text(), __import__("inference_autoscaling_bench.chart", fromlist=["svg"]).svg(doc))
 
     def test_the_first_run_of_every_policy_is_reproduced_from_its_spec(self):
@@ -266,7 +267,7 @@ class PodQueueDatasetTests(unittest.TestCase):
             with self.subTest(dataset=name):
                 d = ROOT / "results" / "pod-queues" / name
                 doc = results.read(d)
-                self.assertEqual((d / "README.md").read_text(), report.markdown(doc))
+                self.assertEqual((d / "README.md").read_text(), report.markdown(doc, report.workloads_link(d)))
                 self.assertEqual((d / "chart.svg").read_text(), chart.svg(doc))
 
     def test_the_first_run_of_every_policy_is_reproduced_with_a_queue_per_pod(self):
@@ -446,7 +447,8 @@ class ClusterRampTests(unittest.TestCase):
                 self.assertEqual(doc["workload"]["name"], f"ramp-{ramp}")
                 self.assertEqual(sorted((r["policy"], r["seed"]) for r in doc["rows"]),
                                  sorted((p, s) for p in self.POLICIES for s in (1, 2, 3)))
-                self.assertEqual((ROOT / "results" / "cluster-ramps" / f"ramp-{ramp}" / "README.md").read_text(), compare.markdown(doc))
+                d = ROOT / "results" / "cluster-ramps" / f"ramp-{ramp}"
+                self.assertEqual((d / "README.md").read_text(), compare.markdown(doc, report.workloads_link(d)))
 
     def test_no_ramp_is_slow_enough_on_the_cluster_and_the_lagged_model_said_so(self):
         cluster, one, lag = (self.series("hpa-concurrency", side) for side in ("cluster", "simulation", "simulation_lag"))
@@ -536,7 +538,7 @@ class RampTests(unittest.TestCase):
                 doc = results.read(d)
                 self.assertEqual([p["label"] for p in doc["policies"]], ["static-24", "hpa-concurrency", "hpa-utilization", "cluster-like"])
                 self.assertEqual(sorted({r["seed"] for r in doc["runs"]}), list(range(1, 9)))
-                self.assertEqual((d / "README.md").read_text(), report.markdown(doc))
+                self.assertEqual((d / "README.md").read_text(), report.markdown(doc, report.workloads_link(d)))
                 self.assertEqual((d / "chart.svg").read_text(), chart.svg(doc))
 
     def test_the_first_run_of_every_policy_is_reproduced_from_its_spec(self):
@@ -620,7 +622,8 @@ class SampledPipelineTests(unittest.TestCase):
             with self.subTest(comparison=name):
                 for row in doc["rows"]:
                     self.assertEqual(set(row["simulation_scrape"]), set(row["simulation_lag"]))
-                self.assertEqual((ROOT / "results" / name / "README.md").read_text(), compare.markdown(doc))
+                self.assertEqual((ROOT / "results" / name / "README.md").read_text(),
+                                 compare.markdown(doc, report.workloads_link(ROOT / "results" / name)))
 
     def test_the_fourth_model_is_the_spec_it_says(self):
         from inference_autoscaling_bench import compare
@@ -687,7 +690,7 @@ class KedaModelTests(unittest.TestCase):
     def test_it_is_what_the_makefile_builds_and_its_report_and_chart_regenerate(self):
         self.assertIn("--out results/keda/model", (ROOT / "Makefile").read_text())
         doc = results.read(self.DIR)
-        self.assertEqual((self.DIR / "README.md").read_text(), report.markdown(doc))
+        self.assertEqual((self.DIR / "README.md").read_text(), report.markdown(doc, report.workloads_link(self.DIR)))
         self.assertEqual((self.DIR / "chart.svg").read_text(), __import__("inference_autoscaling_bench.chart", fromlist=["svg"]).svg(doc))
 
     def test_every_signal_runs_both_ways_on_eight_seeds_with_the_cluster_pipeline(self):
@@ -736,7 +739,7 @@ class KedaClusterBurstTests(unittest.TestCase):
                                              "workload": "burst"})
 
     def test_the_readme_regenerates_from_the_runs(self):
-        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(compare.read(self.DIR)))
+        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(compare.read(self.DIR), report.workloads_link(self.DIR)))
 
 
 class KedaClaimTests(unittest.TestCase):
@@ -810,7 +813,7 @@ class KedaClusterRampTests(unittest.TestCase):
         self.assertEqual({r["config"]["workload"] for r in doc["rows"]}, {"ramp-30"})
 
     def test_the_readme_regenerates_from_the_runs(self):
-        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(compare.read(self.DIR)))
+        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(compare.read(self.DIR), report.workloads_link(self.DIR)))
 
 
 class KedaRampClaimTests(unittest.TestCase):
@@ -856,7 +859,7 @@ class KedaThreeWayTests(unittest.TestCase):
 
     def test_the_readme_regenerates_and_sets_every_path_against_the_others(self):
         text = (self.DIR / "README.md").read_text()
-        self.assertEqual(text, compare.markdown(compare.read(self.DIR)))
+        self.assertEqual(text, compare.markdown(compare.read(self.DIR), report.workloads_link(self.DIR)))
         for title in ("KEDA against the HPA", "The external HPA against the HPA", "KEDA against the external HPA"):
             self.assertIn(f"### {title}, on the cluster", text)
 
@@ -915,7 +918,7 @@ class PredictiveDatasetTests(unittest.TestCase):
                 self.assertEqual([p["label"] for p in doc["policies"]], self.LABELS)
                 self.assertEqual(sorted((r["policy"], r["seed"]) for r in doc["runs"]),
                                  sorted((label, seed) for label in self.LABELS for seed in range(1, 9)))
-                self.assertEqual((d / "README.md").read_text(), report.markdown(doc))
+                self.assertEqual((d / "README.md").read_text(), report.markdown(doc, report.workloads_link(d)))
                 self.assertEqual((d / "chart.svg").read_text(), chart.svg(doc))
 
     def test_ci_regenerates_the_dataset_and_fails_on_any_difference(self):
@@ -1081,3 +1084,18 @@ class PredictiveClusterModelTests(unittest.TestCase):
         text = " ".join((ROOT / "docs/methodology.md").read_text().split())
         self.assertIn("The predictive HPA's cluster check was fixed before its first cluster run", text)
         self.assertIn("on every seed of both dispatches", text)
+
+
+class WorkloadLinkTests(unittest.TestCase):
+    def test_every_results_readme_links_a_workload_that_exists(self):
+        import re
+        for readme in sorted((ROOT / "results").rglob("README.md")):
+            for target in re.findall(r"\]\(([./]*workloads/[^)]+)\)", readme.read_text()):
+                with self.subTest(readme=str(readme.relative_to(ROOT)), target=target):
+                    self.assertTrue((readme.parent / target).resolve().exists())
+
+    def test_the_link_follows_the_folder_depth(self):
+        self.assertEqual(report.workloads_link(ROOT / "results" / "signals"), "../../workloads")
+        self.assertEqual(report.workloads_link(ROOT / "results" / "keda" / "model"), "../../../workloads")
+        self.assertEqual(report.workloads_link("/somewhere/else"), "../../workloads")
+        self.assertEqual(report.workloads_link(None), "../../workloads")

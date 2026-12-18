@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from inference_autoscaling_bench import cli, compare, experiment, spec, workload
+from inference_autoscaling_bench import cli, compare, experiment, report, spec, workload
 from inference_autoscaling_bench.policies import Bounds
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -224,7 +224,7 @@ class KedaSectionTests(unittest.TestCase):
             with self.subTest(dataset=path.name):
                 doc = compare.read(path)
                 self.assertNotIn("KEDA", compare.markdown(doc))
-                self.assertEqual(compare.markdown(doc), (path / "README.md").read_text())
+                self.assertEqual(compare.markdown(doc, report.workloads_link(path)), (path / "README.md").read_text())
 
 
     def test_the_setup_says_what_a_keda_run_is_only_when_there_is_one(self):

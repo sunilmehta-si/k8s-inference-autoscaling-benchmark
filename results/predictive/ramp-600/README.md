@@ -1,6 +1,6 @@
 ## Does scaling ahead of the load beat reacting to it? (ramp-600)
 
-Workload [ramp-600](../../workloads/ramp-600.json): 25 minutes, about 14,914 requests in a run. The objective is a first token within 2 s. A pool may grow to 32 pods.
+Workload [ramp-600](../../../workloads/ramp-600.json): 25 minutes, about 14,914 requests in a run. The objective is a first token within 2 s. A pool may grow to 32 pods.
 
 Each cell is the median of 8 runs, with the lowest and highest in brackets. Every policy replays the same seeded trace in each run; the seeds differ between runs.
 

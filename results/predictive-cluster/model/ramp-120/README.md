@@ -1,6 +1,6 @@
 ## Does the forecast help on the cluster? The model, before the cluster (ramp-120)
 
-Workload [ramp-120](../../workloads/ramp-120.json): 17 minutes, about 9,429 requests in a run. The objective is a first token within 2 s. A pool may grow to 32 pods.
+Workload [ramp-120](../../../../workloads/ramp-120.json): 17 minutes, about 9,429 requests in a run. The objective is a first token within 2 s. A pool may grow to 32 pods.
 
 Each cell is the median of 8 runs, with the lowest and highest in brackets. Every policy replays the same seeded trace in each run; the seeds differ between runs.
 

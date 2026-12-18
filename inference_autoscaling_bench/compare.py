@@ -260,11 +260,11 @@ def _diff(cluster: list[float], model: list[float], key: str, fmt) -> str:
     return ("+" if diff > 0 else "") + (fmt(diff) if key != "goodput" else f"{diff * 100:.1f} points")
 
 
-def markdown(doc: dict) -> str:
+def markdown(doc: dict, workloads: str = "../../workloads") -> str:
     w = doc["workload"]
     policies = sorted({r["policy"] for r in doc["rows"]})
     lines = [f"## {doc['title']}", "",
-             f"Workload [{w['name']}](../../workloads/{w['name']}.json), {w['duration_s'] / 60:.0f} minutes, objective a first token within "
+             f"Workload [{w['name']}]({workloads}/{w['name']}.json), {w['duration_s'] / 60:.0f} minutes, objective a first token within "
              f"{w['slo_ttft_s']:g} s. Each seed is one run on a kind cluster (the real Horizontal Pod Autoscaler, Prometheus and "
              "prometheus-adapter, simulated vLLM pods) and four runs of the simulation on the same trace with the same settings: "
              "one with a single shared queue; one with a queue per pod, each request sent to a random ready pod when it "
@@ -322,7 +322,7 @@ def write(directory: str | Path, doc: dict) -> None:
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "runs.json").write_text(json.dumps(doc, indent=1) + "\n")
-    (directory / "README.md").write_text(markdown(doc))
+    (directory / "README.md").write_text(markdown(doc, report.workloads_link(directory)))
 
 
 def read(directory: str | Path) -> dict:
