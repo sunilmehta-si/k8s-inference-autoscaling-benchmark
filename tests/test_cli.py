@@ -208,3 +208,15 @@ class ClusterDocResultsTests(unittest.TestCase):
         code, out, _ = run_cli(*[str(ROOT / a) if a.startswith("results/") else a for a in command])
         self.assertEqual(code, 0)
         self.assertIn("goodput: better on every seed of every dispatch", out)
+
+
+class QuickStartVerdictTests(unittest.TestCase):
+    def test_the_quick_starts_verdict_line_runs_as_the_shell_expands_it(self):
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("iab verdict results/predictive-cluster/ramp-300/dispatch-*", readme)
+        self.assertIn("make results-predictive-cluster-model", readme)
+        dirs = sorted(str(p) for p in (ROOT / "results/predictive-cluster/ramp-300").glob("dispatch-*"))
+        self.assertEqual(len(dirs), 2)
+        code, out, _ = run_cli("verdict", *dirs)
+        self.assertEqual(code, 0)
+        self.assertIn("goodput: better on every seed of every dispatch", out)

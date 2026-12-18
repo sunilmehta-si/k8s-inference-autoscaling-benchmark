@@ -95,6 +95,8 @@ iab matrix workloads/burst.json --runs 8 --out /tmp/mine -p hpa-concurrency -p "
 make test                                                              # the unit tests
 make results                                                           # regenerate every dataset; git diff shows any change
 make results-predictive                                                # the predictive dataset, also checked in CI
+make results-predictive-cluster-model                                  # the model's prediction for the cluster, also checked in CI
+iab verdict results/predictive-cluster/ramp-300/dispatch-*             # the claim rule over the cluster's dispatches
 ```
 
 `iab matrix` writes `runs.json` (every run), `README.md` (the tables) and `chart.svg`. `iab report DIR` renders the
