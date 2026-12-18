@@ -81,3 +81,42 @@ class RateTests(unittest.TestCase):
     def test_the_window_is_the_models(self):
         from inference_autoscaling_bench.sim import RATE_WINDOW_S
         self.assertEqual(Arrivals().window_s, RATE_WINDOW_S)
+
+
+def vector(*series, status="success"):
+    import json as _json
+    return _json.dumps({"status": status, "data": {"resultType": "vector", "result": [
+        {"metric": labels, "value": [1700000000.0, str(value)]} for labels, value in series]}}).encode()
+
+
+class QueryTests(unittest.TestCase):
+    def test_values_are_keyed_by_pod(self):
+        from inference_autoscaling_bench.forecaster import query
+        asked = []
+
+        def fetch(url):
+            asked.append(url)
+            return vector(({"pod": "sim-a"}, 3), ({"pod": "sim-b"}, 4.5))
+
+        self.assertEqual(query("http://prometheus:9090/", "iab_concurrency", fetch=fetch), {"sim-a": 3.0, "sim-b": 4.5})
+        self.assertEqual(asked, ["http://prometheus:9090/api/v1/query?query=iab_concurrency"])
+
+    def test_the_query_is_encoded(self):
+        from inference_autoscaling_bench.forecaster import query
+        asked = []
+        query("http://p:9090", 'sum by (pod) (vllm:request_success_total{namespace="iab"})',
+              fetch=lambda url: asked.append(url) or vector())
+        self.assertIn("query=sum+by+%28pod%29+%28vllm%3Arequest_success_total%7Bnamespace%3D%22iab%22%7D%29", asked[0])
+
+    def test_an_error_is_a_runtime_error(self):
+        from inference_autoscaling_bench.forecaster import query
+
+        def refuse(url):
+            raise OSError("connection refused")
+
+        with self.assertRaisesRegex(RuntimeError, "did not answer"):
+            query("http://p:9090", "up", fetch=refuse)
+        with self.assertRaisesRegex(RuntimeError, "did not return a vector"):
+            query("http://p:9090", "up", fetch=lambda url: vector(status="error"))
+        with self.assertRaisesRegex(RuntimeError, "did not answer"):
+            query("http://p:9090", "up", fetch=lambda url: b"<html>")

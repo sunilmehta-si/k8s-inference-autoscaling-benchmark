@@ -13,8 +13,12 @@ own; a pod that is gone is left out, since what it finished after the last look 
 """
 from __future__ import annotations
 
+import json
+import urllib.parse
+import urllib.request
 from collections import deque
 from dataclasses import dataclass
+from typing import Callable
 
 from .sim import RATE_WINDOW_S
 
@@ -72,3 +76,28 @@ class Arrivals:
         if t == start:
             return None
         return (self.total - counted) / (t - start)
+
+
+Fetch = Callable[[str], bytes]   # fetch(url) -> the response body
+
+
+def http_get(url: str, timeout_s: float = 5.0) -> bytes:
+    with urllib.request.urlopen(url, timeout=timeout_s) as response:   # noqa: S310 - a fixed in-cluster http URL
+        return response.read()
+
+
+def query(prometheus: str, promql: str, by: str = "pod", fetch: Fetch = http_get) -> dict[str, float]:
+    """An instant query: each series' value, keyed by its `by` label. Raises RuntimeError when Prometheus does not answer
+    with a vector, so a loop can skip a look rather than act on half of one."""
+    url = f"{prometheus.rstrip('/')}/api/v1/query?{urllib.parse.urlencode({'query': promql})}"
+    try:
+        body = json.loads(fetch(url))
+    except (OSError, ValueError) as err:
+        raise RuntimeError(f"Prometheus did not answer {promql!r}: {err}") from None
+    if body.get("status") != "success" or body.get("data", {}).get("resultType") != "vector":
+        raise RuntimeError(f"Prometheus did not return a vector for {promql!r}: {str(body)[:200]}")
+    values = {}
+    for series in body["data"]["result"]:
+        key = series.get("metric", {}).get(by, "")
+        values[key] = float(series["value"][1])
+    return values
