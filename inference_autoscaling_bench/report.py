@@ -2,7 +2,25 @@
 from __future__ import annotations
 
 import math
+import os
 import statistics
+from pathlib import Path
+
+WORKLOADS = Path(__file__).resolve().parent.parent / "workloads"
+
+
+def workloads_link(directory: str | Path | None) -> str:
+    """The workloads folder relative to the folder a report is written to, so its link works at any depth. Outside the
+    repository, or with no folder, the link a dataset two levels down would have."""
+    if directory is not None:
+        target = Path(directory).resolve()
+        try:
+            target.relative_to(WORKLOADS.parent)
+        except ValueError:
+            pass
+        else:
+            return Path(os.path.relpath(WORKLOADS, target)).as_posix()
+    return "../../workloads"
 
 # key, label, formatter, which direction is better (None: shown, never ranked)
 METRICS = [
@@ -60,7 +78,7 @@ def _cell(values: list[float], fmt, best: bool) -> str:
     return f"**{text}**" if best else text
 
 
-def markdown(doc: dict) -> str:
+def markdown(doc: dict, workloads: str = "../../workloads") -> str:
     table = by_policy(doc)
     labels = list(table)
     seeds = sorted(next(iter(table.values())))
@@ -69,7 +87,7 @@ def markdown(doc: dict) -> str:
     lines = [
         f"## {doc['title']}",
         "",
-        f"Workload [{w['name']}](../../workloads/{w['name']}.json): {w['duration_s'] / 60:.0f} minutes, about {requests:,.0f} requests "
+        f"Workload [{w['name']}]({workloads}/{w['name']}.json): {w['duration_s'] / 60:.0f} minutes, about {requests:,.0f} requests "
         f"in a run. The objective is a first token within {w['slo_ttft_s']:g} s. A pool may grow to "
         f"{doc['bounds']['max_replicas']} pods.",
         "",

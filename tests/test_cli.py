@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -58,12 +59,24 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("cannot be more than the most (32)", err)
 
-    def test_cluster_run_refuses_a_predictive_policy_before_it_touches_a_cluster(self):
+    def test_cluster_run_refuses_a_predictive_policy_the_cluster_does_not_run_before_it_touches_a_cluster(self):
         from unittest import mock
-        with mock.patch("inference_autoscaling_bench.cluster.run_on_cluster") as run:
-            code, _, err = run_cli("cluster-run", "--policy", "ahead=predict-concurrency", "--workload", SMOKE, "--out", "/nonexistent")
-        self.assertIn("modelled only", str(code))
-        run.assert_not_called()
+        for text in ("ahead=predict-concurrency", "predict-rps", "predict-queue:horizon=90", "predict-concurrency:floor=none"):
+            with self.subTest(policy=text), mock.patch("inference_autoscaling_bench.cluster.run_on_cluster") as run:
+                code, _, err = run_cli("cluster-run", "--policy", text, "--workload", SMOKE, "--out", "/nonexistent")
+                self.assertIn("the cluster runs predict-{concurrency,queue,utilization} with the model's defaults", str(code))
+                run.assert_not_called()
+
+    def test_cluster_run_takes_a_predictive_policy_on_a_cluster_signal(self):
+        from unittest import mock
+        document = {"summary": {"goodput": 0.9, "ttft_p95_ms": 900.0, "replica_seconds": 100.0, "peak_replicas": 4}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("inference_autoscaling_bench.cluster.run_on_cluster", return_value=document) as run:
+            code, out, _ = run_cli("cluster-run", "--policy", "predict-concurrency", "--workload", SMOKE, "--out",
+                                   str(Path(tmp) / "run.json"))
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.args[0].label, "predict-concurrency")
+        self.assertIn("predict-concurrency seed 1: goodput 90.0%", out)
 
     def test_the_readmes_predictive_quick_start_runs(self):
         code, out, _ = run_cli("run", str(ROOT / "workloads/ramp-300.json"), "-p", "hpa-concurrency", "-p", "predict-concurrency")
@@ -71,10 +84,10 @@ class CommandTests(unittest.TestCase):
         self.assertIn("predict-concurrency: ", out)
         self.assertIn("iab run workloads/ramp-300.json -p hpa-concurrency -p predict-concurrency", (ROOT / "README.md").read_text())
 
-    def test_the_cluster_docs_say_a_predictive_policy_is_modelled_only(self):
+    def test_the_cluster_docs_say_which_predictive_policies_the_cluster_runs(self):
         docs = " ".join((ROOT / "docs" / "cluster.md").read_text().split())
-        self.assertIn("A `predict-` policy is modelled only", docs)
-        self.assertIn("`iab cluster-run` refuses one before it touches a cluster", docs)
+        self.assertIn("`predict-concurrency`, `predict-queue` and `predict-utilization`, with the model's defaults", docs)
+        self.assertIn("`iab cluster-run` refuses any other before it touches a cluster", docs)
 
     def test_policies_lists_predict_on_every_signal_and_its_options(self):
         code, out, _ = run_cli("policies")
@@ -155,3 +168,90 @@ class MatrixTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ForecasterCommandTests(unittest.TestCase):
+    def test_the_defaults_are_the_models(self):
+        from unittest import mock
+        from inference_autoscaling_bench import forecaster
+        from inference_autoscaling_bench.policies import Predictive
+        built = {}
+
+        def capture(controller, port, host="0.0.0.0"):
+            built.update(controller=controller, port=port)
+            raise OSError("stop here")
+
+        with mock.patch.object(forecaster, "serve", capture), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cli.main(["forecaster"]), 1)
+        self.assertIn("stop here", err.getvalue())
+        controller = built["controller"]
+        policy = Predictive("concurrency")
+        self.assertEqual(controller.forecaster.horizon_s, policy.horizon_s)
+        self.assertEqual((controller.forecaster.holt.alpha, controller.forecaster.holt.beta),
+                         (policy.forecaster.alpha, policy.forecaster.beta))
+        self.assertEqual(controller.period_s, 15.0)
+        self.assertEqual(controller.prometheus, "http://prometheus.monitoring.svc:9090")
+        self.assertEqual(built["port"], 9100)
+
+    def test_a_bad_horizon_is_reported(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cli.main(["forecaster", "--horizon", "-5"]), 1)
+        self.assertIn("horizon", err.getvalue())
+
+
+class PoliciesWhereTests(unittest.TestCase):
+    def test_policies_says_which_predictive_policies_run_on_the_cluster(self):
+        code, out, _ = run_cli("policies")
+        self.assertEqual(code, 0)
+        for signal in ("concurrency", "queue", "utilization"):
+            line = next(l for l in out.splitlines() if l.startswith(f"predict-{signal} "))
+            self.assertIn("(model and cluster)", line)
+        self.assertIn("(model only)", next(l for l in out.splitlines() if l.startswith("predict-rps ")))
+
+
+class PredictDocsTests(unittest.TestCase):
+    def test_the_cluster_docs_link_every_file_of_the_predictive_path(self):
+        docs = (ROOT / "docs" / "cluster.md").read_text()
+        self.assertIn("## The forecast beside the HPA", docs)
+        for target in ("../deploy/forecaster.yaml", "../scripts/apply-predict.sh", "../deploy/hpa-predict"):
+            self.assertIn(f"]({target})", docs)
+            self.assertTrue((ROOT / "docs" / target).resolve().exists(), target)
+
+
+class VerdictCommandTests(unittest.TestCase):
+    def test_one_committed_dispatch_is_no_claim(self):
+        code, out, _ = run_cli("verdict", str(ROOT / "results/predictive-cluster/ramp-300/dispatch-1"))
+        self.assertEqual(code, 0)
+        self.assertIn("predict-concurrency against hpa-concurrency, goodput: one dispatch: no claim "
+                      "(better on 3, worse on 0 of 3 seeds)", out)
+        self.assertIn("ttft_p95_ms:", out)
+        self.assertIn("replica_seconds:", out)
+
+    def test_a_dispatch_twice_reads_as_two(self):
+        d = str(ROOT / "results/predictive-cluster/ramp-300/dispatch-1")
+        code, out, _ = run_cli("verdict", d, d, "--metric", "goodput")
+        self.assertIn("goodput: better on every seed of every dispatch", out)
+        self.assertNotIn("ttft_p95_ms", out)
+
+
+class ClusterDocResultsTests(unittest.TestCase):
+    def test_the_cluster_docs_quote_the_dispatches_and_the_verdict_command_runs(self):
+        docs = " ".join((ROOT / "docs" / "cluster.md").read_text().split())
+        self.assertIn("(91.9% against 89.5%, then 93.2% against 90.6%, at the median)", docs)
+        self.assertIn("failed no look in any of the 12 runs", docs)
+        command = re.search(r"`(iab verdict [^`]+)`", docs).group(1).split()[1:]
+        code, out, _ = run_cli(*[str(ROOT / a) if a.startswith("results/") else a for a in command])
+        self.assertEqual(code, 0)
+        self.assertIn("goodput: better on every seed of every dispatch", out)
+
+
+class QuickStartVerdictTests(unittest.TestCase):
+    def test_the_quick_starts_verdict_line_runs_as_the_shell_expands_it(self):
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("iab verdict results/predictive-cluster/ramp-300/dispatch-*", readme)
+        self.assertIn("make results-predictive-cluster-model", readme)
+        dirs = sorted(str(p) for p in (ROOT / "results/predictive-cluster/ramp-300").glob("dispatch-*"))
+        self.assertEqual(len(dirs), 2)
+        code, out, _ = run_cli("verdict", *dirs)
+        self.assertEqual(code, 0)
+        self.assertIn("goodput: better on every seed of every dispatch", out)

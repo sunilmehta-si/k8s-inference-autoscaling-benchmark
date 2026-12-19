@@ -1,6 +1,6 @@
 ## A ramp from 3 to 20 requests per second over 300 s
 
-Workload [ramp-300](../../workloads/ramp-300.json): 20 minutes, about 11,492 requests in a run. The objective is a first token within 2 s. A pool may grow to 32 pods.
+Workload [ramp-300](../../../workloads/ramp-300.json): 20 minutes, about 11,492 requests in a run. The objective is a first token within 2 s. A pool may grow to 32 pods.
 
 Each cell is the median of 8 runs, with the lowest and highest in brackets. Every policy replays the same seeded trace in each run; the seeds differ between runs.
 

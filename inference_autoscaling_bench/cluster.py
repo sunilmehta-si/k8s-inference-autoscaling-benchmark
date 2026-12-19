@@ -80,6 +80,30 @@ def prometheus_value(runner: Runner, query: str) -> float | None:
         return None
 
 
+def quantity(text: str) -> float:
+    """A Kubernetes quantity as the HPA writes a metric's value: plain, or with a decimal suffix (600m, 1500u, 2k)."""
+    suffixes = {"n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "M": 1e6, "G": 1e9}
+    text = text.strip()
+    if text and text[-1] in suffixes:
+        return float(text[:-1]) * suffixes[text[-1]]
+    return float(text)
+
+
+def hpa_metrics(runner: Runner, name: str = "sim") -> dict[str, float]:
+    """What the HPA last read for each of its metrics, by metric name: {"concurrency": 5.2, "forecast_concurrency": 7.1}.
+    Empty when the HPA has read nothing yet."""
+    status = json.loads(runner(["-n", NS, "get", "hpa", name, "-o", "json"])).get("status", {})
+    read = {}
+    for metric in status.get("currentMetrics") or []:
+        kind = metric.get("type", "")
+        body = metric.get({"Pods": "pods", "External": "external", "Object": "object"}.get(kind, ""), {})
+        current = body.get("current", {})
+        value = current.get("averageValue") or current.get("value")
+        if value is not None:
+            read[body.get("metric", {}).get("name", kind)] = quantity(value)
+    return read
+
+
 def take_sample(runner: Runner = kubectl, now: Callable[[], float] = time.time) -> Sample:
     pods = json.loads(runner(["-n", NS, "get", "pods", "-l", "app=sim", "-o", "json"]))
     desired = int(runner(["-n", NS, "get", "deployment", "sim", "-o", "jsonpath={.spec.replicas}"]) or 0)
@@ -95,6 +119,8 @@ class Collector:
     period_s: float = SAMPLE_PERIOD_S
     samples: list[Sample] = field(default_factory=list)
     failures: int = 0
+    hpa: bool = False   # also read what the HPA last read for each metric, at every sample
+    hpa_samples: list[tuple[float, dict[str, float]]] = field(default_factory=list)
 
     def __post_init__(self):
         self._stop = threading.Event()
@@ -107,6 +133,11 @@ class Collector:
                 self.samples.append(take_sample(self.runner))
             except (RuntimeError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired):
                 self.failures += 1
+            if self.hpa:
+                try:
+                    self.hpa_samples.append((time.time(), hpa_metrics(self.runner)))
+                except (RuntimeError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired):
+                    pass   # the pod counts above are what a run needs; this is for reading it afterwards
             self._stop.wait(max(0.0, self.period_s - (time.monotonic() - started)))
 
     def start(self) -> "Collector":
@@ -215,6 +246,26 @@ def parse_client_output(log: str) -> tuple[float, list[Result]]:
     raise RuntimeError("the load client printed no results")
 
 
+def parse_forecaster_log(log: str, start_epoch: float, signal: str) -> tuple[list[list], int]:
+    """The forecaster's JSON lines as [t, rate, rate ahead, the signal's forecast value], t in seconds from the run's
+    start like the timeline, and how many looks failed. Lines that are not a step (its start-up message) are skipped."""
+    rows, failures = [], 0
+    for line in log.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            step = json.loads(line)
+        except ValueError:
+            continue
+        if "error" in step:
+            failures += 1
+        elif "epoch" in step and "values" in step:
+            rows.append([round(step["epoch"] - start_epoch, 1), step.get("rate"), step.get("rate_ahead"),
+                         step["values"].get(signal)])
+    return rows, failures
+
+
 def write(path: str | Path, document: dict) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(document, indent=1) + "\n")
@@ -241,7 +292,8 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
     runner(["apply", "-f", "-"], input=configmap)
     deadline = int(workload.duration_s * 2 + 900)
     runner(["apply", "-f", "-"], input=_job_manifest(seed, image, deadline))
-    collector = Collector(runner, period_s).start()
+    predictive = spec.label.startswith("predict-")
+    collector = Collector(runner, period_s, hpa=predictive).start()
     try:
         state = wait_for_job(runner, deadline)
     finally:
@@ -250,10 +302,15 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
     if state != "succeeded":
         raise RuntimeError(f"the load client {state}:\n{log[-2000:]}")
     start_epoch, results = parse_client_output(log)
+    forecasts = None
+    if predictive:
+        rows, failed = parse_forecaster_log(runner(["-n", NS, "logs", "deployment/forecaster", "--tail=-1"]), start_epoch,
+                                            spec.label.removeprefix("predict-"))
+        forecasts = {"columns": ["t", "rate", "rate_ahead", "value"], "rows": rows, "failures": failed}
     run = build_run(spec.label, workload, trace, results, samples, start_epoch)
     summary = summarize(run, workload)
     summary.update({"policy": spec.label, "seed": seed, "source": "cluster"})
-    return {
+    document = {
         "summary": summary,
         # what the scripts were told, so the simulation can be set up the same way
         "config": {"startup_s": float(os.environ.get("STARTUP_S", 45)), "min_replicas": int(os.environ.get("MIN_REPLICAS", 2)),
@@ -264,3 +321,12 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
         "timeline": [list(row) for row in run.timeline],
         "events": [list(e) for e in run.events],
     }
+    if forecasts is not None:
+        # what the forecaster published through the run, on the same clock as the timeline
+        document["forecasts"] = forecasts
+        document["config"]["horizon_s"] = float(os.environ.get("HORIZON_S", document["config"]["startup_s"]))
+        # what the HPA read for the signal and for the forecast, every sample: which of the two set each decision
+        names = sorted({name for _, read in collector.hpa_samples for name in read})
+        document["hpa_metrics"] = {"columns": ["t", *names], "rows": [
+            [round(t - start_epoch, 1), *(read.get(name) for name in names)] for t, read in collector.hpa_samples]}
+    return document

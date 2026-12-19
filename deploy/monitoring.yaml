@@ -61,6 +61,17 @@ data:
           - {source_labels: [__meta_kubernetes_pod_container_port_number], regex: "8000", action: keep}
           - {source_labels: [__meta_kubernetes_namespace], target_label: namespace}
           - {source_labels: [__meta_kubernetes_pod_name], target_label: pod}
+      # The forecasting controller of a predict- policy (deploy/forecaster.yaml), where one runs: each signal scaled
+      # by the arrival rate's forecast, scraped like the servers, every 15 s.
+      - job_name: forecaster
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: {names: [iab]}
+        relabel_configs:
+          - {source_labels: [__meta_kubernetes_pod_label_app], regex: forecaster, action: keep}
+          - {source_labels: [__meta_kubernetes_pod_container_port_number], regex: "9100", action: keep}
+          - {source_labels: [__meta_kubernetes_namespace], target_label: namespace}
+          - {source_labels: [__meta_kubernetes_pod_name], target_label: pod}
   # One series per signal and pod. The adapter serves a series through one rule only, so the signals are recorded under
   # their own names instead of being computed from the same two vLLM series by several rules.
   rules.yml: |
@@ -236,6 +247,16 @@ data:
         name:
           matches: "^iab_(.*)$"
           as: "${1}_sum"
+        metricsQuery: 'sum(<<.Series>>{<<.LabelMatchers>>}) by (<<.GroupBy>>)'
+      # The forecaster's scaled signals, for a predict- policy's HPA: one series from one pod, served as the external
+      # metric forecast_SIGNAL. The HPA divides it by the target per pod, as it does the signal's own sum.
+      - seriesQuery: '{__name__=~"^iab_forecast_(concurrency|queue|utilization)$",namespace!=""}'
+        resources:
+          overrides:
+            namespace: {resource: namespace}
+        name:
+          matches: "^iab_forecast_(.*)$"
+          as: "forecast_${1}"
         metricsQuery: 'sum(<<.Series>>{<<.LabelMatchers>>}) by (<<.GroupBy>>)'
 ---
 apiVersion: apps/v1

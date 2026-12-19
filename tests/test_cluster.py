@@ -216,6 +216,96 @@ class ClientOutputTests(unittest.TestCase):
             cluster.parse_client_output("replaying\nboom\n")
 
 
+class ForecasterLogTests(unittest.TestCase):
+    def test_steps_are_placed_on_the_runs_clock_and_failures_counted(self):
+        log = "\n".join([
+            "forecasting the arrival rate 45 s ahead every 15 s",
+            json.dumps({"t": 0.0, "rate": None, "rate_ahead": None, "values": {"concurrency": 0.0}, "epoch": 990.0}),
+            json.dumps({"t": 15.0, "epoch": 1005.0, "error": "Prometheus did not answer"}),
+            json.dumps({"t": 30.0, "rate": 5.0, "rate_ahead": 6.5, "values": {"concurrency": 13.0, "queue": 1.3},
+                        "epoch": 1020.04}),
+            "{not json",
+        ])
+        rows, failures = cluster.parse_forecaster_log(log, 1000.0, "concurrency")
+        self.assertEqual(rows, [[-10.0, None, None, 0.0], [20.0, 5.0, 6.5, 13.0]])
+        self.assertEqual(failures, 1)
+
+    def test_the_value_is_the_runs_signal(self):
+        log = json.dumps({"t": 30.0, "rate": 5.0, "rate_ahead": 6.5, "values": {"concurrency": 13.0, "queue": 1.3},
+                          "epoch": 1000.0})
+        self.assertEqual(cluster.parse_forecaster_log(log, 1000.0, "queue")[0], [[0.0, 5.0, 6.5, 1.3]])
+
+
+class ScriptedCluster(FakeKubectl):
+    """A whole run's kubectl: the client job succeeds at once and prints a result for every request of the trace."""
+
+    def __init__(self, trace, start_epoch, forecaster_log=""):
+        super().__init__(pods=[pod(), pod()])
+        self.trace, self.start_epoch, self.forecaster_log = trace, start_epoch, forecaster_log
+
+    def __call__(self, args, input=None):
+        if args[:3] == ["-n", "iab", "get"] and args[3] == "job":
+            self.calls.append((list(args), input))
+            return json.dumps({"status": {"succeeded": 1}})
+        if "logs" in args and "job/client" in args:
+            self.calls.append((list(args), input))
+            results = [Result(r.index, r.arrival, 0.0, r.prompt_tokens, r.output_tokens, 200, 0.5, 1.5,
+                              r.output_tokens, r.prompt_tokens, r.output_tokens).to_dict() for r in self.trace]
+            return "replaying\n" + json.dumps({"start_epoch": self.start_epoch, "results": results}) + "\n"
+        if args[:4] == ["-n", "iab", "get", "hpa"]:
+            self.calls.append((list(args), input))
+            return json.dumps({"status": {"currentMetrics": [
+                {"type": "Pods", "pods": {"metric": {"name": "concurrency"}, "current": {"averageValue": "5"}}},
+                {"type": "External", "external": {"metric": {"name": "forecast_concurrency"},
+                                                  "current": {"averageValue": "6500m"}}}]}})
+        if "logs" in args and "deployment/forecaster" in args:
+            self.calls.append((list(args), input))
+            return self.forecaster_log
+        if "create" in args and "configmap" in args:
+            self.calls.append((list(args), input))
+            return "apiVersion: v1\nkind: ConfigMap\n"
+        return super().__call__(args, input)
+
+
+class RunOnClusterTests(unittest.TestCase):
+    def run_policy(self, text, forecaster_log=""):
+        import tempfile
+        from pathlib import Path
+        from inference_autoscaling_bench.spec import parse
+        from inference_autoscaling_bench.workload import generate
+        w = tiny_workload(duration=20)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "w.json"
+            path.write_text("{}")
+            runner = ScriptedCluster(generate(w, 1), time.time(), forecaster_log)
+            document = cluster.run_on_cluster(parse(text), w, 1, path, runner=runner, period_s=0.05)
+        return document, runner
+
+    def test_a_predict_run_records_what_the_forecaster_published(self):
+        start = time.time()
+        log = json.dumps({"t": 15.0, "rate": 1.0, "rate_ahead": 1.2, "values": {"concurrency": 3.6}, "epoch": start + 5})
+        document, runner = self.run_policy("predict-concurrency", log)
+        self.assertEqual(document["forecasts"]["columns"], ["t", "rate", "rate_ahead", "value"])
+        self.assertEqual(len(document["forecasts"]["rows"]), 1)
+        self.assertEqual(document["forecasts"]["rows"][0][1:], [1.0, 1.2, 3.6])
+        self.assertEqual(document["forecasts"]["failures"], 0)
+        self.assertEqual(document["config"]["horizon_s"], document["config"]["startup_s"])
+        self.assertIn(["-n", "iab", "logs", "deployment/forecaster", "--tail=-1"], [c[0] for c in runner.calls])
+        hpa = document["hpa_metrics"]
+        self.assertEqual(hpa["columns"], ["t", "concurrency", "forecast_concurrency"])
+        self.assertGreaterEqual(len(hpa["rows"]), 1)
+        self.assertEqual(hpa["rows"][0][1:], [5.0, 6.5])
+
+    def test_any_other_run_does_not_ask_for_a_forecaster(self):
+        document, runner = self.run_policy("hpa-concurrency")
+        self.assertNotIn("forecasts", document)
+        self.assertNotIn("horizon_s", document["config"])
+        self.assertFalse(any("deployment/forecaster" in c[0] for c in runner.calls))
+        self.assertNotIn("hpa_metrics", document)
+        self.assertFalse(any(c[0][:4] == ["-n", "iab", "get", "hpa"] for c in runner.calls))
+        self.assertEqual(document["summary"]["policy"], "hpa-concurrency")
+
+
 class ClientSummaryTests(unittest.TestCase):
     def test_the_lateness_p95_is_the_interpolated_percentile_not_the_slowest_request(self):
         results = [Result(i, float(i), float(i), 100, 10, 200, 0.1, 1.0, 10, 100, 10) for i in range(20)]
@@ -233,3 +323,27 @@ class ClientSummaryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HpaMetricsTests(unittest.TestCase):
+    def test_quantities(self):
+        self.assertEqual(cluster.quantity("6"), 6.0)
+        self.assertAlmostEqual(cluster.quantity("600m"), 0.6)
+        self.assertAlmostEqual(cluster.quantity("1500u"), 0.0015)
+        self.assertEqual(cluster.quantity("2k"), 2000.0)
+        self.assertAlmostEqual(cluster.quantity("7.25"), 7.25)
+
+    def test_each_metric_by_name(self):
+        status = {"status": {"currentMetrics": [
+            {"type": "Pods", "pods": {"metric": {"name": "concurrency"}, "current": {"averageValue": "5200m"}}},
+            {"type": "External", "external": {"metric": {"name": "forecast_concurrency"},
+                                              "current": {"averageValue": "7100m"}}},
+        ]}}
+        read = cluster.hpa_metrics(lambda args, input=None: json.dumps(status))
+        self.assertAlmostEqual(read["concurrency"], 5.2)
+        self.assertAlmostEqual(read["forecast_concurrency"], 7.1)
+
+    def test_nothing_read_yet_is_empty(self):
+        self.assertEqual(cluster.hpa_metrics(lambda args, input=None: json.dumps({"status": {}})), {})
+        self.assertEqual(cluster.hpa_metrics(lambda args, input=None: json.dumps(
+            {"status": {"currentMetrics": [{"type": "External", "external": {"metric": {"name": "x"}, "current": {}}}]}})), {})

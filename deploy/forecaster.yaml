@@ -1,0 +1,40 @@
+# The forecasting controller for a `predict-` policy: one pod, in the servers' namespace, that looks at them through
+# Prometheus every 15 s and publishes each signal scaled by the arrival rate's forecast growth on /metrics. Prometheus
+# scrapes it like any pod and prometheus-adapter serves the result as an external metric, which the HPA reads beside the
+# signal itself (deploy/hpa-predict). It needs no Kubernetes API access: it only asks Prometheus.
+# The placeholders in braces come from scripts/deploy-forecaster.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forecaster
+  namespace: iab
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: forecaster}
+  template:
+    metadata:
+      labels: {app: forecaster}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: forecaster
+          image: ${IMAGE}
+          imagePullPolicy: IfNotPresent
+          args: ["forecaster", "--prometheus", "http://prometheus.monitoring.svc:9090", "--horizon", "${HORIZON_S}",
+                 "--period", "15", "--port", "9100"]
+          ports: [{name: metrics, containerPort: 9100}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+            readOnlyRootFilesystem: true

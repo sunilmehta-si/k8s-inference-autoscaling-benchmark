@@ -1,0 +1,25 @@
+# The HPA on requests in the system per pod with the forecaster's scaled signal beside it: the cluster's `predict-concurrency`. With two
+# metrics the HPA works out a replica count for each and asks for the larger, then applies its bounds, its windows and
+# its scale-up limit: the model's predictive policy, never fewer pods than the HPA alone asks for. The forecast is an
+# external metric, the signal's sum scaled by the rate's forecast growth, with the signal's own target per pod, so the
+# HPA asks for ceil(forecast / target), the model's arithmetic. The placeholders in braces come from scripts/apply-predict.sh.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: sim
+  namespace: iab
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: sim}
+  minReplicas: ${MIN_REPLICAS}
+  maxReplicas: ${MAX_REPLICAS}
+  metrics:
+    - type: Pods
+      pods:
+        metric: {name: concurrency}
+        target: {type: AverageValue, averageValue: "6"}
+    - type: External
+      external:
+        metric: {name: forecast_concurrency}
+        target: {type: AverageValue, averageValue: "6"}
+  behavior:
+    scaleDown: {stabilizationWindowSeconds: ${DOWN_WINDOW_S}}

@@ -1,6 +1,7 @@
-# prometheus-adapter as the external metrics API, for the `external-` policies only: the HPA then reads each signal's
-# sum over the pods as KEDA serves it, but by the adapter's path. KEDA registers the same API, so this is applied only
-# on a cluster that runs an `external-` policy (scripts/apply-external.sh), never beside KEDA.
+# prometheus-adapter as the external metrics API, for the `external-` and `predict-` policies only: the HPA then reads each
+# signal's sum over the pods as KEDA serves it, but by the adapter's path, or the forecaster's scaled signal. KEDA
+# registers the same API, so this is applied only on a cluster that runs one of those policies (scripts/apply-external.sh,
+# scripts/apply-predict.sh), never beside KEDA.
 apiVersion: apiregistration.k8s.io/v1
 kind: APIService
 metadata:
@@ -15,14 +16,15 @@ spec:
     name: prometheus-adapter
     namespace: monitoring
 ---
-# What the Horizontal Pod Autoscaler may read from the external metrics API: the three sums, read-only.
+# What the Horizontal Pod Autoscaler may read from the external metrics API: the three sums and the forecaster's three
+# scaled signals, read-only.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: external-metrics-server-resources
 rules:
   - apiGroups: [external.metrics.k8s.io]
-    resources: [concurrency_sum, queue_sum, utilization_sum]
+    resources: [concurrency_sum, queue_sum, utilization_sum, forecast_concurrency, forecast_queue, forecast_utilization]
     verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

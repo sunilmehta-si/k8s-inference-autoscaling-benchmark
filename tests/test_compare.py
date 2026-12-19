@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from inference_autoscaling_bench import cli, compare, experiment, spec, workload
+from inference_autoscaling_bench import cli, compare, experiment, report, spec, workload
 from inference_autoscaling_bench.policies import Bounds
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -224,7 +224,7 @@ class KedaSectionTests(unittest.TestCase):
             with self.subTest(dataset=path.name):
                 doc = compare.read(path)
                 self.assertNotIn("KEDA", compare.markdown(doc))
-                self.assertEqual(compare.markdown(doc), (path / "README.md").read_text())
+                self.assertEqual(compare.markdown(doc, report.workloads_link(path)), (path / "README.md").read_text())
 
 
     def test_the_setup_says_what_a_keda_run_is_only_when_there_is_one(self):
@@ -266,3 +266,158 @@ class ExternalSetupTests(unittest.TestCase):
         row = dict(doc["rows"][0], policy="external-concurrency")
         self.assertIn("An `external-` run is the HPA reading that same sum from prometheus-adapter",
                       compare.markdown({**doc, "rows": doc["rows"] + [row]}))
+
+
+class PredictCompareTests(unittest.TestCase):
+    def test_a_predict_run_is_simulated_with_its_window_and_a_horizon_of_one_startup(self):
+        from unittest import mock
+        seen = []
+        original = compare.parse
+
+        def spy(text):
+            seen.append(text)
+            return original(text)
+
+        with mock.patch.object(compare, "parse", spy):
+            compare.simulate_like(cluster_run("predict-concurrency", startup=20.0), SMOKE, pod_queues=True, scrape_s=15)
+        self.assertEqual(seen, ["predict-concurrency:startup=20,down=300,route=pod,scrape=15,hop=15"])
+        self.assertEqual(spec.parse(seen[0]).make().horizon_s, 20.0)
+
+    def test_the_predictive_hpa_is_set_against_the_hpa_on_the_same_signal(self):
+        rows = [keda_row(f"{path}-concurrency", seed, goodput=g) for path, goodputs in
+                (("hpa", (0.90, 0.92, 0.94)), ("predict", (0.95, 0.96, 0.93))) for seed, g in zip((1, 2, 3), goodputs)]
+        text = "\n".join(compare.keda_section({"rows": rows}))
+        self.assertEqual(re.findall(r"^### (.+)$", text, re.M), ["The predictive HPA against the HPA, on the cluster"])
+        self.assertIn("| Metric | HPA | Predictive HPA | Predictive HPA minus HPA | Seed by seed |", text)
+        self.assertIn("Predictive HPA better in 2, worse in 1 of 3 |", text)
+
+    def test_the_setup_says_what_a_predict_run_is_only_when_there_is_one(self):
+        with_predict = compare.markdown(compare.build("t", SMOKE, [cluster_run("predict-concurrency")]))
+        without = compare.markdown(compare.build("t", SMOKE, [cluster_run("hpa-concurrency")]))
+        self.assertIn("A `predict-` run is the HPA on the signal with a second, external metric beside it", with_predict)
+        self.assertIn("one scrape after it is made (`hop=15`)", with_predict)
+        self.assertNotIn("A `predict-` run", without)
+        self.assertIn("scale-down window 300 s", with_predict)
+
+
+class PredictHopTests(unittest.TestCase):
+    def test_only_the_scraped_model_of_a_predict_run_has_the_hop(self):
+        from unittest import mock
+        seen = []
+        original = compare.parse
+
+        def spy(text):
+            seen.append(text)
+            return original(text)
+
+        with mock.patch.object(compare, "parse", spy):
+            compare.models(cluster_run("predict-concurrency"), SMOKE)
+            compare.models(cluster_run("hpa-concurrency"), SMOKE)
+        hopped = [t for t in seen if "hop=" in t]
+        self.assertEqual(hopped, ["predict-concurrency:startup=20,down=300,route=pod,scrape=15,hop=15"])
+
+    def test_the_hop_is_the_forecasters_scrape_interval(self):
+        import re
+        monitoring = (ROOT / "deploy" / "monitoring.yaml").read_text()
+        job = monitoring[monitoring.index("job_name: forecaster"):].split("job_name", 2)
+        self.assertNotIn("scrape_interval", job[0] + job[1])   # the global interval, which SCRAPE_S is
+        self.assertEqual(float(re.search(r"scrape_interval: (\d+)s", monitoring).group(1)), compare.SCRAPE_S)
+
+
+class ForecastCheckTests(unittest.TestCase):
+    def test_the_true_rate_is_the_traces_trailing_window(self):
+        arrivals = [1.0, 2.0, 3.0, 31.0, 32.0]
+        self.assertEqual(compare.true_rate(arrivals, 10.0), 0.3)       # 3 in the first 10 s
+        self.assertAlmostEqual(compare.true_rate(arrivals, 32.0), 3 / 30)   # 3.0, 31.0 and 32.0: 2.0 is not after 2.0
+        self.assertEqual(compare.true_rate(arrivals, 0.0), 0.0)
+
+    def test_a_rate_measured_late_is_found_late(self):
+        # a ramp of arrivals; the "forecaster" reports the true rate as it was 20 s earlier
+        arrivals, t = [], 0.0
+        while t < 300:
+            rate = 2.0 + t / 30.0
+            t += 1.0 / rate
+            arrivals.append(t)
+        rows = [[float(x), compare.true_rate(arrivals, x - 20), None, None] for x in range(30, 300, 15)]
+        delay, error = compare.rate_delay(rows, arrivals, 300)
+        self.assertEqual(delay, 20)
+        self.assertLess(error, 1e-9)
+
+    def test_too_few_looks_is_none(self):
+        self.assertIsNone(compare.rate_delay([[10.0, 1.0, None, None], [20.0, None, None, None]], [1.0], 60))
+
+    def test_the_share_of_reads_where_the_forecast_led(self):
+        columns = ["t", "concurrency", "forecast_concurrency"]
+        rows = [[-5.0, 1.0, 9.0], [5.0, 3.0, 4.0], [10.0, 5.0, 4.0], [15.0, 6.0, None], [20.0, 2.0, 2.5], [999.0, 0.0, 9.0]]
+        self.assertAlmostEqual(compare.forecast_led(rows, columns, "concurrency", 60), 2 / 3)
+        self.assertIsNone(compare.forecast_led(rows, ["t", "queue"], "concurrency", 60))
+        self.assertIsNone(compare.forecast_led([], columns, "concurrency", 60))
+
+
+class ForecasterSectionTests(unittest.TestCase):
+    def predict_run(self):
+        run = cluster_run("predict-concurrency")
+        arrivals = [r.arrival for r in workload.generate(SMOKE, 1)]
+        run["forecasts"] = {"columns": ["t", "rate", "rate_ahead", "value"], "failures": 1,
+                            "rows": [[float(t), compare.true_rate(arrivals, t - 10), 1.0, 2.0] for t in range(15, 60, 5)]}
+        run["hpa_metrics"] = {"columns": ["t", "concurrency", "forecast_concurrency"],
+                              "rows": [[5.0, 1.0, 2.0], [10.0, 2.0, 1.0], [15.0, 3.0, 4.0], [20.0, 1.0, 0.5]]}
+        return run
+
+    def test_a_predict_row_carries_the_forecasters_check(self):
+        doc = compare.build("t", SMOKE, [self.predict_run(), cluster_run("hpa-concurrency")])
+        checked = {r["policy"]: r.get("forecast") for r in doc["rows"]}
+        self.assertIsNone(checked["hpa-concurrency"])
+        f = checked["predict-concurrency"]
+        self.assertEqual(f["rate_delay_s"], 10)
+        self.assertEqual((f["looks"], f["failed_looks"]), (9, 1))
+        self.assertEqual(f["forecast_led"], 0.5)
+
+    def test_the_section_appears_only_with_a_predict_run(self):
+        with_predict = compare.markdown(compare.build("t", SMOKE, [self.predict_run()]))
+        self.assertIn("### The forecaster on the cluster", with_predict)
+        self.assertIn("| `predict-concurrency` | 1 | 10 s | 0.00 | 9 (1) | 50% of reads |", with_predict)
+        self.assertNotIn("The forecaster on the cluster", compare.markdown(compare.build("t", SMOKE, [cluster_run()])))
+
+    def test_rebuild_keeps_the_check(self):
+        doc = compare.build("t", SMOKE, [self.predict_run()])
+        self.assertEqual(compare.rebuild(doc, SMOKE)["rows"][0]["forecast"], doc["rows"][0]["forecast"])
+
+
+class VerdictTests(unittest.TestCase):
+    @staticmethod
+    def dispatch(pairs, key="goodput"):
+        rows = []
+        for seed, (base, other) in enumerate(pairs, start=1):
+            rows.append({"policy": "hpa-concurrency", "seed": seed, "cluster": {key: base}})
+            rows.append({"policy": "predict-concurrency", "seed": seed, "cluster": {key: other}})
+        return {"rows": rows}
+
+    def test_better_on_every_seed_of_both_dispatches_is_a_claim(self):
+        found = compare.verdict([self.dispatch([(0.89, 0.91), (0.90, 0.92)]), self.dispatch([(0.88, 0.90), (0.9, 0.95)])],
+                                "predict-concurrency", "hpa-concurrency")
+        self.assertEqual(found["verdict"], "better on every seed of every dispatch")
+        self.assertEqual(found["dispatches"], [{"seeds": 2, "better": 2, "worse": 0}] * 2)
+
+    def test_one_seed_the_other_way_is_not_separable(self):
+        found = compare.verdict([self.dispatch([(0.89, 0.91), (0.90, 0.92)]), self.dispatch([(0.88, 0.90), (0.95, 0.9)])],
+                                "predict-concurrency", "hpa-concurrency")
+        self.assertEqual(found["verdict"], "not separable from the run-to-run spread")
+
+    def test_worse_everywhere_is_a_claim_too(self):
+        found = compare.verdict([self.dispatch([(0.9, 0.8)]), self.dispatch([(0.9, 0.85)])], "predict-concurrency",
+                                "hpa-concurrency")
+        self.assertEqual(found["verdict"], "worse on every seed of every dispatch")
+
+    def test_one_dispatch_is_never_a_claim(self):
+        self.assertEqual(compare.verdict([self.dispatch([(0.8, 0.9)] * 3)], "predict-concurrency", "hpa-concurrency")["verdict"],
+                         "one dispatch: no claim")
+
+    def test_lower_is_better_for_the_tail(self):
+        found = compare.verdict([self.dispatch([(4000, 3000)], "ttft_p95_ms")] * 2, "predict-concurrency", "hpa-concurrency",
+                                "ttft_p95_ms")
+        self.assertEqual(found["verdict"], "better on every seed of every dispatch")
+
+    def test_a_dispatch_without_the_pair_is_an_error(self):
+        with self.assertRaises(ValueError):
+            compare.verdict([{"rows": []}], "predict-concurrency", "hpa-concurrency")
