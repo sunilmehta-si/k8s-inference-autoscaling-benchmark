@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from . import chart, report
@@ -12,11 +13,19 @@ from .workload import Request, Workload
 
 
 def demand_series(trace: list[Request], duration_s: float) -> list[list[float]]:
-    """Arrivals per second in each sync period, placed at the middle of the period."""
-    bins = [0] * int(duration_s // SYNC_PERIOD_S)
+    """Arrivals per second in each sync period, placed at the middle of the period. A duration that is not a whole
+    number of periods ends with a shorter one, divided by its own length: its arrivals are not added to the period
+    before, which would overstate that period's rate and leave the chart short of the end."""
+    count = max(1, math.ceil(duration_s / SYNC_PERIOD_S))
+    bins = [0] * count
     for request in trace:
-        bins[min(int(request.arrival // SYNC_PERIOD_S), len(bins) - 1)] += 1
-    return [[round(i * SYNC_PERIOD_S + SYNC_PERIOD_S / 2, 3), count / SYNC_PERIOD_S] for i, count in enumerate(bins)]
+        bins[min(int(request.arrival // SYNC_PERIOD_S), count - 1)] += 1
+    series = []
+    for i, arrivals in enumerate(bins):
+        start = i * SYNC_PERIOD_S
+        width = min(SYNC_PERIOD_S, duration_s - start)
+        series.append([round(start + width / 2, 3), arrivals / width])
+    return series
 
 
 def build(title: str, workload: Workload, bounds: Bounds, specs: list[Spec], rows: list[dict], kept: dict[str, Run],

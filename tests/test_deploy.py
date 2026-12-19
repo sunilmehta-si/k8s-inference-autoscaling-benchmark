@@ -93,6 +93,47 @@ class PinTests(unittest.TestCase):
                     self.assertTrue(name in v or re.search(rf"export {name}=", text), name)
 
 
+class RunScriptTests(unittest.TestCase):
+    def run_script(self, policy: str) -> tuple[subprocess.CompletedProcess, list[str]]:
+        """run.sh against a fake kubectl on the benchmark's context, which records every call it gets."""
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = Path(tmp) / "calls"
+            fake = Path(tmp) / "kubectl"
+            # Only the context and the deletes succeed: the first apply fails, so a run that gets past the check stops there.
+            fake.write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\n'
+                            f'[ "$1 $2" = "config current-context" ] && echo kind-iab && exit 0\n'
+                            f'[ "$3" = delete ] && exit 0\nexit 1\n')
+            fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+            result = subprocess.run(["bash", str(SCRIPTS / "run.sh"), policy, "1", "workloads/smoke.json", f"{tmp}/out.json"],
+                                    capture_output=True, text=True, timeout=60,
+                                    env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"})
+            return result, calls.read_text().splitlines() if calls.exists() else []
+
+    def test_a_policy_the_cluster_cannot_run_is_refused_before_anything_is_deployed(self):
+        for policy in ("hpa-rps", "keda-rps", "external-gpu", "hpa-concurrency:target=3", "slow=hpa-queue", "static-2x",
+                       "static-0", "static-x"):
+            with self.subTest(policy=policy):
+                result, calls = self.run_script(policy)
+                self.assertEqual(result.returncode, 1)
+                self.assertRegex(result.stderr, "the cluster cannot run|unknown policy")
+                self.assertEqual(calls, ["config current-context"])
+
+    def test_a_policy_the_cluster_runs_goes_on_to_deploy(self):
+        for policy in ("hpa-concurrency", "keda-queue", "external-utilization", "static-3"):
+            with self.subTest(policy=policy):
+                result, calls = self.run_script(policy)   # the fake cluster has no servers, so the run fails later
+                self.assertNotIn("cannot run", result.stderr)
+                self.assertIn("-n iab delete deployment sim --ignore-not-found --wait=true", calls)
+
+    def test_every_signal_with_a_manifest_passes_the_check(self):
+        run = (SCRIPTS / "run.sh").read_text()
+        check = run.index("the cluster cannot run")
+        self.assertLess(check, run.index("scripts/deploy-servers.sh"))
+        for scaler, directory in (("hpa", "hpa"), ("keda", "keda"), ("external", "hpa-external")):
+            signals = sorted(p.stem for p in (ROOT / "deploy" / directory).glob("*.yaml"))
+            self.assertEqual(signals, ["concurrency", "queue", "utilization"], scaler)
+
+
 class ContextGuardTests(unittest.TestCase):
     def run_guard(self, context: str) -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory() as tmp:

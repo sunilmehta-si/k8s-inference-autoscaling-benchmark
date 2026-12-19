@@ -126,6 +126,15 @@ class BuildRunTests(unittest.TestCase):
     def build(self, results, samples, start=1000.0):
         return cluster.build_run("p", self.w, self.trace, results, samples, start)
 
+    def test_results_from_another_trace_are_refused(self):
+        samples = [sample(1000, 2), sample(1060, 2)]
+        for results, reason in (([ok(0, 0.1), ok(1, 0.1)], "2 results for a trace of 3"),
+                                ([ok(0, 0.1), ok(2, 0.1), ok(1, 0.1)], "result 1 is for request 2"),
+                                ([ok(0, 0.1), ok(1, 0.1), Result(2, 7.0, 0.0, 999, 10, 200, 0.1, 1.0, 10)],
+                                 "request 2 asked for 999 prompt and 10 output tokens, the trace has 100 and 10")):
+            with self.subTest(reason=reason), self.assertRaisesRegex(RuntimeError, reason):
+                self.build(results, samples)
+
     def test_a_failed_request_misses_the_objective_and_stays_in_the_totals(self):
         run = self.build([ok(0, 0.5), ok(1, 1.5), failed(2)], [sample(1000, 2), sample(1030, 2), sample(1060, 2)])
         s = summarize(run, self.w)
@@ -140,24 +149,24 @@ class BuildRunTests(unittest.TestCase):
         self.assertAlmostEqual(run.replica_seconds, 2 * 30 + 5 * 30)
 
     def test_terminating_pods_still_cost_until_they_are_gone(self):
-        run = self.build([ok(0, 0.1)] * 3, [sample(1000, 4), sample(1030, 2, terminating=2), sample(1060, 2)])
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 4), sample(1030, 2, terminating=2), sample(1060, 2)])
         self.assertAlmostEqual(run.replica_seconds, 4 * 30 + 4 * 30)
 
     def test_the_last_sample_holds_to_the_end_of_the_workload(self):
-        run = self.build([ok(0, 0.1)] * 3, [sample(1000, 3), sample(1020, 3)])
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 3), sample(1020, 3)])
         self.assertAlmostEqual(run.replica_seconds, 3 * 60)
 
     def test_samples_after_the_workload_ends_do_not_add_cost(self):
-        run = self.build([ok(0, 0.1)] * 3, [sample(1000, 3), sample(1060, 3), sample(1090, 20)])
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 3), sample(1060, 3), sample(1090, 20)])
         self.assertAlmostEqual(run.replica_seconds, 3 * 60)
 
     def test_events_are_the_changes_in_the_desired_count_and_peak_counts_every_pod(self):
-        run = self.build([ok(0, 0.1)] * 3, [sample(1000, 2), sample(1015, 2, desired=6), sample(1045, 6), sample(1050, 6, desired=4)])
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 2), sample(1015, 2, desired=6), sample(1045, 6), sample(1050, 6, desired=4)])
         self.assertEqual(run.events, [(15.0, 4), (50.0, -2)])
         self.assertEqual(run.peak_replicas, 6)
 
     def test_the_queue_comes_from_the_waiting_samples(self):
-        run = self.build([ok(0, 0.1)] * 3, [sample(1000, 2, waiting=10), sample(1020, 2, waiting=250), sample(1040, 2, waiting=3)])
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 2, waiting=10), sample(1020, 2, waiting=250), sample(1040, 2, waiting=3)])
         self.assertEqual(run.max_queue, 250)
         self.assertEqual([row[4] for row in run.timeline], [10, 250, 3])
 
@@ -240,7 +249,8 @@ class ScriptedCluster(FakeKubectl):
             return json.dumps({"status": {"succeeded": 1}})
         if "logs" in args and "job/client" in args:
             self.calls.append((list(args), input))
-            results = [ok(r.index, 0.5, arrival=r.arrival).to_dict() for r in self.trace]
+            results = [Result(r.index, r.arrival, 0.0, r.prompt_tokens, r.output_tokens, 200, 0.5, 1.5,
+                              r.output_tokens, r.prompt_tokens, r.output_tokens).to_dict() for r in self.trace]
             return "replaying\n" + json.dumps({"start_epoch": self.start_epoch, "results": results}) + "\n"
         if args[:4] == ["-n", "iab", "get", "hpa"]:
             self.calls.append((list(args), input))
@@ -294,6 +304,21 @@ class RunOnClusterTests(unittest.TestCase):
         self.assertNotIn("hpa_metrics", document)
         self.assertFalse(any(c[0][:4] == ["-n", "iab", "get", "hpa"] for c in runner.calls))
         self.assertEqual(document["summary"]["policy"], "hpa-concurrency")
+
+
+class ClientSummaryTests(unittest.TestCase):
+    def test_the_lateness_p95_is_the_interpolated_percentile_not_the_slowest_request(self):
+        results = [Result(i, float(i), float(i), 100, 10, 200, 0.1, 1.0, 10, 100, 10) for i in range(20)]
+        self.assertAlmostEqual(cluster.client_summary(results)["lateness_p95_s"], 18.05)   # 19 was the slowest of 20
+
+    def test_tokens_requested_and_counted_are_both_over_the_answered_requests(self):
+        results = [Result(0, 0.0, 0.0, 100, 10, 200, 0.1, 1.0, 10, 104, 10), failed(1)]
+        summary = cluster.client_summary(results)
+        self.assertEqual((summary["prompt_tokens_requested"], summary["prompt_tokens_counted"]), (100, 104))
+        self.assertEqual((summary["output_tokens_requested"], summary["output_tokens_counted"]), (10, 10))
+
+    def test_no_results_have_no_lateness(self):
+        self.assertEqual(cluster.client_summary([])["lateness_p95_s"], 0.0)
 
 
 if __name__ == "__main__":

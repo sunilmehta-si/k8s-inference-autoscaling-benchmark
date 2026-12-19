@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.9.0] - 2026-12-18
+## [0.9.0] - 2026-12-19
 
 The predictive policy on the real controller. A forecasting controller runs beside the HPA on the kind cluster and
 publishes the signal scaled by the forecast as a second metric; the HPA asks for the larger, which is the model's
@@ -46,9 +46,26 @@ trip through Prometheus takes the gain away.
 - The README's status and the methodology's limits say the predictive policy runs on the cluster, for requests in the
   system, and what is not built yet.
 
+- CI tests on Python 3.14 and 3.15 as well, and a test holds the README's badge to the versions CI tests.
+
 ### Fixed
 - The workload link in every results README two folders down (26 of them) pointed one folder too high; both report
   generators now write it relative to the folder, and a test follows every link.
+- A minimum of 0 pods, or one above the maximum (`--min-replicas`, `--max-replicas` or a policy's `min`), is refused, as
+  the HPA refuses it. It used to run a pool the bounds did not allow.
+- `iab matrix --runs 0` is refused instead of failing with an `IndexError`, and a policy option given twice
+  (`target=2,target=3`) is refused instead of keeping the last.
+- A workload with a missing field names it instead of failing with a `KeyError`. A non-positive size median or objective,
+  a negative sigma and a size cap below one token are refused.
+- A trace with no requests is explained instead of failing with "no values".
+- A workload whose duration is not a whole number of 15 s periods gives its last, shorter period its own demand rate.
+  Every committed workload is a whole number of periods, so no dataset changes.
+- `scripts/run.sh` refuses a policy the cluster cannot run (the rate signal, options, a label, a pool that is not a
+  number) before it deploys anything. It used to fail after the servers and the monitoring were up.
+- Cluster results that are not for the trace they are measured against (another seed or workload) are refused.
+- The load client's lateness p95 is the interpolated percentile every other p95 is. It took the rank above, which for
+  20 requests is the slowest. Prompt tokens requested are summed over the answered requests, as the counted ones are.
+  The recorded cluster runs keep the values they were written with.
 
 ## [0.8.1] - 2026-12-03
 
