@@ -49,5 +49,6 @@ jobs:
       - run: pip install -e .
       - run: make results
       - run: make results-predictive
+      - run: make results-predictive-cluster-model
       - name: The regenerated results match the committed ones
         run: git diff --exit-code -- results

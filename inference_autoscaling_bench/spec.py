@@ -10,8 +10,9 @@
     slow=hpa-rps:startup=120           a label, and pods that take 120 s to start
 
 Keys: target, down (scale-down window, s), up_window (s), tolerance, up_pods, up_percent for an HPA, KEDA or a
-predictive policy; horizon (s ahead, the pod startup by default), alpha, beta (the forecaster's weights) and floor (hpa,
-the default: never fewer pods than the HPA asks for; none: the forecast alone) for a predictive policy only; startup
+predictive policy; horizon (s ahead, the pod startup by default), alpha, beta (the forecaster's weights), floor (hpa,
+the default: never fewer pods than the HPA asks for; none: the forecast alone) and hop (seconds before a forecast reaches
+the controller, as when Prometheus scrapes the forecaster on the cluster; 0 by default) for a predictive policy only; startup
 (seconds before a new pod is ready), min (the fewest pods, the standing headroom) and sync (seconds between the
 autoscaler's decisions) for any policy, route (`central`, the default: one shared queue; `pod`: each request is
 sent to a random ready pod when it arrives and waits in that pod's own queue, as behind a Kubernetes Service), lag
@@ -29,8 +30,8 @@ from .sim import SYNC_PERIOD_S, Replica
 
 HPA_KEYS = {"target": float, "down": float, "up_window": float, "tolerance": float, "up_pods": int, "up_percent": float}
 HPA_ARGUMENT = {"down": "down_window_s", "up_window": "up_window_s"}
-PREDICT_KEYS = {"horizon": float, "alpha": float, "beta": float}   # predict- only; horizon in seconds
-PREDICT_ARGUMENT = {"horizon": "horizon_s"}
+PREDICT_KEYS = {"horizon": float, "alpha": float, "beta": float, "hop": float}   # predict- only; horizon and hop in seconds
+PREDICT_ARGUMENT = {"horizon": "horizon_s", "hop": "hop_s"}
 
 
 @dataclass(frozen=True)

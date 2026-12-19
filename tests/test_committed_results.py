@@ -1,4 +1,5 @@
 """The committed results are model runs; these keep the datasets, the report, the chart and the README honest about them."""
+import json
 import re
 import statistics
 import unittest
@@ -37,7 +38,8 @@ class DatasetTests(unittest.TestCase):
         for name in DATASETS:
             with self.subTest(dataset=name):
                 doc = results.read(ROOT / "results" / name)
-                self.assertEqual((ROOT / "results" / name / "README.md").read_text(), report.markdown(doc))
+                self.assertEqual((ROOT / "results" / name / "README.md").read_text(),
+                                 report.markdown(doc, report.workloads_link(ROOT / "results" / name)))
                 self.assertEqual((ROOT / "results" / name / "chart.svg").read_text(), __import__("inference_autoscaling_bench.chart", fromlist=["svg"]).svg(doc))
 
     def test_the_first_run_of_every_policy_is_reproduced_from_its_spec(self):
@@ -94,9 +96,9 @@ class ReadmeTests(unittest.TestCase):
 
     def test_the_policy_table_lists_the_predictive_policy_and_its_options_parse(self):
         self.assertIn("| `predict-SIGNAL` |", README)
-        for option in ("`horizon`", "`alpha`", "`beta`", "`floor=none`"):
+        for option in ("`horizon`", "`alpha`", "`beta`", "`floor=none`", "`hop`"):
             self.assertIn(option, FLAT)
-        spec.parse("predict-concurrency:horizon=90,alpha=0.3,beta=0.1,floor=none")
+        spec.parse("predict-concurrency:horizon=90,alpha=0.3,beta=0.1,floor=none,hop=15")
 
     def test_the_short_answer_quotes_the_predictive_dataset(self):
         m = lambda p: statistics.median(r["goodput"] for r in results.read(ROOT / "results/predictive/ramp-300")["runs"] if r["policy"] == p) * 100
@@ -108,10 +110,9 @@ class ReadmeTests(unittest.TestCase):
         self.assertNotIn("There is no Knative or predictive scaling", methodology)
         self.assertIn("the predictive policy is one simple forecaster in the model", methodology)
 
-    def test_the_status_says_the_predictive_policy_is_built_in_the_model_only(self):
+    def test_the_status_says_the_predictive_policy_is_built(self):
         self.assertNotIn("Not yet built: a predictive policy", FLAT)
-        self.assertIn("a predictive policy that scales for the request rate one pod startup ahead, in the model, are built", FLAT)
-        self.assertIn("so the predictive policy is not checked against the real thing", FLAT)
+        self.assertIn("a predictive policy that scales for the request rate one pod startup ahead", FLAT)
 
     def test_the_claim_that_concurrency_beat_the_others_in_every_run_is_true(self):
         doc = results.read(ROOT / "results/signals")
@@ -266,7 +267,7 @@ class PodQueueDatasetTests(unittest.TestCase):
             with self.subTest(dataset=name):
                 d = ROOT / "results" / "pod-queues" / name
                 doc = results.read(d)
-                self.assertEqual((d / "README.md").read_text(), report.markdown(doc))
+                self.assertEqual((d / "README.md").read_text(), report.markdown(doc, report.workloads_link(d)))
                 self.assertEqual((d / "chart.svg").read_text(), chart.svg(doc))
 
     def test_the_first_run_of_every_policy_is_reproduced_with_a_queue_per_pod(self):
@@ -446,7 +447,8 @@ class ClusterRampTests(unittest.TestCase):
                 self.assertEqual(doc["workload"]["name"], f"ramp-{ramp}")
                 self.assertEqual(sorted((r["policy"], r["seed"]) for r in doc["rows"]),
                                  sorted((p, s) for p in self.POLICIES for s in (1, 2, 3)))
-                self.assertEqual((ROOT / "results" / "cluster-ramps" / f"ramp-{ramp}" / "README.md").read_text(), compare.markdown(doc))
+                d = ROOT / "results" / "cluster-ramps" / f"ramp-{ramp}"
+                self.assertEqual((d / "README.md").read_text(), compare.markdown(doc, report.workloads_link(d)))
 
     def test_no_ramp_is_slow_enough_on_the_cluster_and_the_lagged_model_said_so(self):
         cluster, one, lag = (self.series("hpa-concurrency", side) for side in ("cluster", "simulation", "simulation_lag"))
@@ -536,7 +538,7 @@ class RampTests(unittest.TestCase):
                 doc = results.read(d)
                 self.assertEqual([p["label"] for p in doc["policies"]], ["static-24", "hpa-concurrency", "hpa-utilization", "cluster-like"])
                 self.assertEqual(sorted({r["seed"] for r in doc["runs"]}), list(range(1, 9)))
-                self.assertEqual((d / "README.md").read_text(), report.markdown(doc))
+                self.assertEqual((d / "README.md").read_text(), report.markdown(doc, report.workloads_link(d)))
                 self.assertEqual((d / "chart.svg").read_text(), chart.svg(doc))
 
     def test_the_first_run_of_every_policy_is_reproduced_from_its_spec(self):
@@ -620,7 +622,8 @@ class SampledPipelineTests(unittest.TestCase):
             with self.subTest(comparison=name):
                 for row in doc["rows"]:
                     self.assertEqual(set(row["simulation_scrape"]), set(row["simulation_lag"]))
-                self.assertEqual((ROOT / "results" / name / "README.md").read_text(), compare.markdown(doc))
+                self.assertEqual((ROOT / "results" / name / "README.md").read_text(),
+                                 compare.markdown(doc, report.workloads_link(ROOT / "results" / name)))
 
     def test_the_fourth_model_is_the_spec_it_says(self):
         from inference_autoscaling_bench import compare
@@ -687,7 +690,7 @@ class KedaModelTests(unittest.TestCase):
     def test_it_is_what_the_makefile_builds_and_its_report_and_chart_regenerate(self):
         self.assertIn("--out results/keda/model", (ROOT / "Makefile").read_text())
         doc = results.read(self.DIR)
-        self.assertEqual((self.DIR / "README.md").read_text(), report.markdown(doc))
+        self.assertEqual((self.DIR / "README.md").read_text(), report.markdown(doc, report.workloads_link(self.DIR)))
         self.assertEqual((self.DIR / "chart.svg").read_text(), __import__("inference_autoscaling_bench.chart", fromlist=["svg"]).svg(doc))
 
     def test_every_signal_runs_both_ways_on_eight_seeds_with_the_cluster_pipeline(self):
@@ -736,7 +739,7 @@ class KedaClusterBurstTests(unittest.TestCase):
                                              "workload": "burst"})
 
     def test_the_readme_regenerates_from_the_runs(self):
-        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(compare.read(self.DIR)))
+        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(compare.read(self.DIR), report.workloads_link(self.DIR)))
 
 
 class KedaClaimTests(unittest.TestCase):
@@ -810,7 +813,7 @@ class KedaClusterRampTests(unittest.TestCase):
         self.assertEqual({r["config"]["workload"] for r in doc["rows"]}, {"ramp-30"})
 
     def test_the_readme_regenerates_from_the_runs(self):
-        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(compare.read(self.DIR)))
+        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(compare.read(self.DIR), report.workloads_link(self.DIR)))
 
 
 class KedaRampClaimTests(unittest.TestCase):
@@ -856,7 +859,7 @@ class KedaThreeWayTests(unittest.TestCase):
 
     def test_the_readme_regenerates_and_sets_every_path_against_the_others(self):
         text = (self.DIR / "README.md").read_text()
-        self.assertEqual(text, compare.markdown(compare.read(self.DIR)))
+        self.assertEqual(text, compare.markdown(compare.read(self.DIR), report.workloads_link(self.DIR)))
         for title in ("KEDA against the HPA", "The external HPA against the HPA", "KEDA against the external HPA"):
             self.assertIn(f"### {title}, on the cluster", text)
 
@@ -915,7 +918,7 @@ class PredictiveDatasetTests(unittest.TestCase):
                 self.assertEqual([p["label"] for p in doc["policies"]], self.LABELS)
                 self.assertEqual(sorted((r["policy"], r["seed"]) for r in doc["runs"]),
                                  sorted((label, seed) for label in self.LABELS for seed in range(1, 9)))
-                self.assertEqual((d / "README.md").read_text(), report.markdown(doc))
+                self.assertEqual((d / "README.md").read_text(), report.markdown(doc, report.workloads_link(d)))
                 self.assertEqual((d / "chart.svg").read_text(), chart.svg(doc))
 
     def test_ci_regenerates_the_dataset_and_fails_on_any_difference(self):
@@ -1064,3 +1067,183 @@ class PredictiveClaimTests(unittest.TestCase):
         self.assertIn("costs less in 6 of 8", release)
         self.assertEqual(self.tally("burst", "warm-12", "predict-concurrency"), (8, 0, 0))
         self.assertIn("`warm-12` wins every run", release)
+
+
+class PredictiveClusterModelTests(unittest.TestCase):
+    def test_the_prediction_has_the_runs_the_methodology_names(self):
+        for workload in ("ramp-120", "ramp-300"):
+            doc = results.read(ROOT / "results/predictive-cluster/model" / workload)
+            with self.subTest(workload=workload):
+                self.assertEqual({r["policy"] for r in doc["runs"]}, {"hpa-concurrency", "predict-concurrency", "predict-no-hop"})
+                self.assertEqual(sorted({r["seed"] for r in doc["runs"]}), list(range(1, 9)))
+                texts = {p["label"]: p["text"] for p in doc["policies"]}
+                self.assertIn("scrape=15,hop=15", texts["predict-concurrency"])
+                self.assertNotIn("hop=", texts["predict-no-hop"].partition(":")[2])   # the options, not the label
+
+    def test_the_methodology_fixes_the_check_before_the_runs(self):
+        text = " ".join((ROOT / "docs/methodology.md").read_text().split())
+        self.assertIn("The predictive HPA's cluster check was fixed before its first cluster run", text)
+        self.assertIn("on every seed of both dispatches", text)
+
+
+class WorkloadLinkTests(unittest.TestCase):
+    def test_every_results_readme_links_a_workload_that_exists(self):
+        import re
+        for readme in sorted((ROOT / "results").rglob("README.md")):
+            for target in re.findall(r"\]\(([./]*workloads/[^)]+)\)", readme.read_text()):
+                with self.subTest(readme=str(readme.relative_to(ROOT)), target=target):
+                    self.assertTrue((readme.parent / target).resolve().exists())
+
+    def test_the_link_follows_the_folder_depth(self):
+        self.assertEqual(report.workloads_link(ROOT / "results" / "signals"), "../../workloads")
+        self.assertEqual(report.workloads_link(ROOT / "results" / "keda" / "model"), "../../../workloads")
+        self.assertEqual(report.workloads_link("/somewhere/else"), "../../workloads")
+        self.assertEqual(report.workloads_link(None), "../../workloads")
+
+
+class PredictiveClusterRamp300FirstTests(unittest.TestCase):
+    DIR = ROOT / "results/predictive-cluster/ramp-300/dispatch-1"
+
+    def test_it_has_both_policies_on_seeds_1_to_3_and_regenerates(self):
+        from inference_autoscaling_bench import compare
+        doc = compare.read(self.DIR)
+        self.assertEqual(sorted((r["policy"], r["seed"]) for r in doc["rows"]),
+                         sorted((p, s) for p in ("hpa-concurrency", "predict-concurrency") for s in (1, 2, 3)))
+        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(doc, report.workloads_link(self.DIR)))
+        self.assertTrue(all(r["config"]["startup_s"] == 45 for r in doc["rows"]))
+
+    def test_the_forecast_served_more_in_time_on_every_seed(self):
+        from inference_autoscaling_bench import compare
+        doc = compare.read(self.DIR)
+        g = {(r["policy"], r["seed"]): r["cluster"]["goodput"] for r in doc["rows"]}
+        self.assertTrue(all(g[("predict-concurrency", s)] > g[("hpa-concurrency", s)] for s in (1, 2, 3)))
+        self.assertIn("| Goodput (TTFT within the objective) | 89.5% <sub>(89.1%–89.6%)</sub> | 91.9% <sub>(91.8%–92.2%)</sub> "
+                      "| +2.4 points | Predictive HPA better in 3, worse in 0 of 3 |", (self.DIR / "README.md").read_text())
+
+
+class PredictiveClusterRamp120FirstTests(unittest.TestCase):
+    DIR = ROOT / "results/predictive-cluster/ramp-120/dispatch-1"
+
+    def test_it_has_both_policies_on_seeds_1_to_3_and_regenerates(self):
+        from inference_autoscaling_bench import compare
+        doc = compare.read(self.DIR)
+        self.assertEqual(sorted((r["policy"], r["seed"]) for r in doc["rows"]),
+                         sorted((p, s) for p in ("hpa-concurrency", "predict-concurrency") for s in (1, 2, 3)))
+        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(doc, report.workloads_link(self.DIR)))
+
+    def test_no_goodput_difference_held(self):
+        text = (self.DIR / "README.md").read_text()
+        self.assertIn("| Goodput (TTFT within the objective) | 86.3% <sub>(81.8%–86.5%)</sub> | 84.6% <sub>(82.3%–86.3%)</sub> "
+                      "| -1.7 points | Predictive HPA better in 1, worse in 2 of 3 |", text)
+
+
+class PredictiveClusterRamp300SecondTests(unittest.TestCase):
+    DIR = ROOT / "results/predictive-cluster/ramp-300/dispatch-2"
+
+    def test_it_has_both_policies_on_seeds_1_to_3_and_regenerates(self):
+        from inference_autoscaling_bench import compare
+        doc = compare.read(self.DIR)
+        self.assertEqual(sorted((r["policy"], r["seed"]) for r in doc["rows"]),
+                         sorted((p, s) for p in ("hpa-concurrency", "predict-concurrency") for s in (1, 2, 3)))
+        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(doc, report.workloads_link(self.DIR)))
+
+    def test_the_second_dispatch_repeats_the_first(self):
+        text = (self.DIR / "README.md").read_text()
+        self.assertIn("| Goodput (TTFT within the objective) | 90.6% <sub>(90.0%–90.6%)</sub> | 93.2% <sub>(92.4%–95.1%)</sub> "
+                      "| +2.6 points | Predictive HPA better in 3, worse in 0 of 3 |", text)
+
+
+class PredictiveClusterRamp120SecondTests(unittest.TestCase):
+    DIR = ROOT / "results/predictive-cluster/ramp-120/dispatch-2"
+
+    def test_it_has_both_policies_on_seeds_1_to_3_and_regenerates(self):
+        from inference_autoscaling_bench import compare
+        doc = compare.read(self.DIR)
+        self.assertEqual(sorted((r["policy"], r["seed"]) for r in doc["rows"]),
+                         sorted((p, s) for p in ("hpa-concurrency", "predict-concurrency") for s in (1, 2, 3)))
+        self.assertEqual((self.DIR / "README.md").read_text(), compare.markdown(doc, report.workloads_link(self.DIR)))
+
+    def test_goodput_turned_the_other_way_and_the_tail_did_not(self):
+        text = (self.DIR / "README.md").read_text()
+        self.assertIn("| +1.8 points | Predictive HPA better in 2, worse in 1 of 3 |", text)
+        self.assertIn("| TTFT p95 (ms) | 24,083 <sub>(14,017–27,308)</sub> | 12,464 <sub>(10,036–16,803)</sub> | -11,618 "
+                      "| Predictive HPA better in 3, worse in 0 of 3 |", text)
+
+
+class PredictiveClusterReadmeTests(unittest.TestCase):
+    DISPATCHES = {ramp: [ROOT / f"results/predictive-cluster/{ramp}/dispatch-{n}" for n in (1, 2)]
+                  for ramp in ("ramp-300", "ramp-120")}
+
+    def test_every_row_of_the_table_comes_from_its_dispatch(self):
+        from inference_autoscaling_bench import compare
+        for ramp, dirs in self.DISPATCHES.items():
+            for n, d in enumerate(dirs, start=1):
+                doc = compare.read(d)
+                med = lambda p, k: statistics.median(r["cluster"][k] for r in doc["rows"] if r["policy"] == p)
+                better = compare.verdict([doc], "predict-concurrency", "hpa-concurrency")["dispatches"][0]["better"]
+                row = (f"| [{ramp.removeprefix('ramp-')} s](results/predictive-cluster/{ramp}/dispatch-{n}/README.md) | {n} "
+                       f"| {med('hpa-concurrency', 'goodput') * 100:.1f}% | {med('predict-concurrency', 'goodput') * 100:.1f}% "
+                       f"| {better} of 3 | {med('hpa-concurrency', 'ttft_p95_ms'):,.0f} → {med('predict-concurrency', 'ttft_p95_ms'):,.0f} ms |")
+                with self.subTest(ramp=ramp, dispatch=n):
+                    self.assertIn(row, README)
+
+    def test_the_claims_are_the_rules_verdicts(self):
+        from inference_autoscaling_bench import compare
+        docs = {ramp: [compare.read(d) for d in dirs] for ramp, dirs in self.DISPATCHES.items()}
+        v = lambda ramp, key: compare.verdict(docs[ramp], "predict-concurrency", "hpa-concurrency", key)["verdict"]
+        self.assertEqual(v("ramp-300", "goodput"), "better on every seed of every dispatch")
+        self.assertEqual(v("ramp-300", "ttft_p95_ms"), "better on every seed of every dispatch")
+        self.assertEqual(v("ramp-300", "replica_seconds"), "not separable from the run-to-run spread")
+        self.assertEqual(v("ramp-120", "goodput"), "not separable from the run-to-run spread")
+        self.assertEqual(v("ramp-120", "ttft_p95_ms"), "better on every seed of every dispatch")
+        self.assertIn("served more requests in time on every seed of both dispatches", FLAT)
+        self.assertIn("On the 120 s ramp goodput did not separate", FLAT)
+        self.assertIn("Its 95th-percentile TTFT was lower on every seed of both dispatches", FLAT)
+
+    def test_the_forecasters_delay_and_lead_are_as_quoted(self):
+        from inference_autoscaling_bench import compare
+        checks = [r["forecast"] for dirs in self.DISPATCHES.values() for d in dirs for r in compare.read(d)["rows"]
+                  if r.get("forecast")]
+        self.assertEqual((min(c["rate_delay_s"] for c in checks), max(c["rate_delay_s"] for c in checks)), (7, 15))
+        self.assertEqual((round(min(c["forecast_led"] for c in checks) * 100), round(max(c["forecast_led"] for c in checks) * 100)),
+                         (45, 55))
+        self.assertIn("saw the arrival rate 7 to 15 s late", FLAT)
+        self.assertIn("45% to 55% of its reads", FLAT)
+
+    def test_the_status_says_the_controller_is_built_and_what_is_not(self):
+        self.assertNotIn("so the predictive policy is not checked against the real thing", FLAT)
+        self.assertIn("a forecasting controller that runs it beside the real HPA on the cluster", FLAT)
+
+
+class ShortAnswerClusterTests(unittest.TestCase):
+    def test_the_short_answer_points_at_the_cluster_section_and_it_exists(self):
+        self.assertIn("served more in time than the HPA on every seed of two dispatches of the five-minute ramp", FLAT)
+        self.assertIn("](#the-forecast-on-the-cluster)", README)
+        self.assertIn("\n### The forecast on the cluster\n", README)
+
+
+class PredictiveClusterMethodologyTests(unittest.TestCase):
+    TEXT = " ".join((ROOT / "docs/methodology.md").read_text().split())
+
+    def test_it_reports_how_the_fixed_check_ran(self):
+        self.assertIn("It ran as fixed, with nothing changed after a first look", self.TEXT)
+        self.assertIn("reported as found, not claimed as tested", self.TEXT)
+        runs = [r for ramp in ("ramp-120", "ramp-300") for n in (1, 2)
+                for r in json.loads((ROOT / f"results/predictive-cluster/{ramp}/dispatch-{n}/runs.json").read_text())["rows"]]
+        self.assertEqual(len(runs), 24)   # four dispatches of six runs: none dropped
+
+    def test_the_limits_no_longer_say_nothing_runs_on_the_cluster(self):
+        self.assertNotIn("and none of it runs on the cluster", self.TEXT)
+        self.assertIn("On the cluster it runs as a controller beside the HPA", self.TEXT)
+
+
+class ReleaseNineTests(unittest.TestCase):
+    def test_the_release_section_quotes_the_cluster_dispatches(self):
+        from inference_autoscaling_bench import __version__
+        self.assertEqual(__version__, "0.9.0")
+        changelog = " ".join((ROOT / "CHANGELOG.md").read_text().split())
+        release = changelog[changelog.index("## [0.9.0]"):changelog.index("## [0.8.1]")]
+        self.assertIn("(91.9% against 89.5%, then 93.2% against 90.6%)", release)
+        self.assertIn("on every seed of two dispatches of the 300 s ramp", release)
+        unreleased = changelog[changelog.index("## [Unreleased]"):changelog.index("## [0.9.0]")]
+        self.assertEqual(unreleased.strip(), "## [Unreleased]")

@@ -294,7 +294,7 @@ class KedaTests(unittest.TestCase):
         self.assertIn('keda-*)', run)
         self.assertLess(run.index("scripts/deploy-monitoring.sh"), run.index("scripts/deploy-keda.sh"))   # KEDA asks Prometheus
         self.assertLess(run.index("scripts/deploy-keda.sh"), run.index('scripts/apply-keda.sh "$signal"'))
-        self.assertIn("hpa=keda-hpa-sim value='{.status.currentMetrics[0].external.current.averageValue}'", run)
+        self.assertIn("hpa=keda-hpa-sim values=('{.status.currentMetrics[0].external.current.averageValue}')", run)
         self.assertIn("kubectl -n \"$NS\" get hpa keda-hpa-sim", (SCRIPTS / "apply-keda.sh").read_text())
 
     def test_the_cluster_workflow_smoke_tests_keda_on_its_own_cluster(self):
@@ -307,11 +307,17 @@ class KedaTests(unittest.TestCase):
 
     def test_the_run_workflow_offers_every_policy_the_run_script_takes(self):
         text = (ROOT / ".github/workflows/cluster-run.yml").read_text()
-        for policy in ("static-N", "hpa-SIGNAL", "keda-SIGNAL", "external-SIGNAL"):
+        for policy in ("static-N", "hpa-SIGNAL", "keda-SIGNAL", "external-SIGNAL", "predict-SIGNAL"):
             self.assertIn(policy, text)
         for signal in ("concurrency", "queue", "utilization"):
-            self.assertTrue((DEPLOY / "hpa" / f"{signal}.yaml").exists() and (DEPLOY / "keda" / f"{signal}.yaml").exists())
+            self.assertTrue((DEPLOY / "hpa" / f"{signal}.yaml").exists() and (DEPLOY / "keda" / f"{signal}.yaml").exists()
+                            and (DEPLOY / "hpa-predict" / f"{signal}.yaml").exists())
             self.assertIn(signal, text)
+
+    def test_a_pull_request_proves_the_runner_on_the_hpa_and_the_predictive_autoscaler(self):
+        text = (ROOT / ".github/workflows/cluster-run.yml").read_text()
+        self.assertIn("""fromJSON(inputs.policies || '["hpa-concurrency","predict-concurrency"]')""", text)
+        self.assertIn("kubectl -n iab logs deployment/forecaster", text)
 
     def test_keda_asks_the_same_prometheus(self):
         for path in (DEPLOY / "keda").glob("*.yaml"):
@@ -331,9 +337,10 @@ class AdapterExternalTests(unittest.TestCase):
         recorded = set(re.findall(r"record: iab_(\w+)", monitoring))
         self.assertEqual(set(re.search(r'iab_\(([a-z|]+)\)', rules).group(1).split("|")), recorded)
 
-    def test_the_hpa_may_read_exactly_the_three_sums(self):
+    def test_the_hpa_may_read_exactly_the_three_sums_and_the_three_forecasts(self):
         text = (DEPLOY / "adapter-external.yaml").read_text()
-        self.assertIn("resources: [concurrency_sum, queue_sum, utilization_sum]", text)
+        self.assertIn("resources: [concurrency_sum, queue_sum, utilization_sum, forecast_concurrency, forecast_queue, "
+                      "forecast_utilization]", text)
         self.assertIn("verbs: [get, list]", text)
         self.assertNotRegex(text, r"(verbs|resources|apiGroups):\s*\[?\s*[\"']?\*")
 
@@ -365,7 +372,7 @@ class AdapterExternalTests(unittest.TestCase):
         self.assertIn("external-*)", run)
         branch = run.split('elif [ "$scaler" = external ]; then', 1)[1].split("else", 1)[0]
         self.assertIn('scripts/apply-external.sh "$signal"', branch)
-        self.assertIn("hpa=sim value='{.status.currentMetrics[0].external.current.averageValue}'", branch)
+        self.assertIn("hpa=sim values=('{.status.currentMetrics[0].external.current.averageValue}')", branch)
         self.assertNotIn("deploy-keda", branch)
 
     def test_the_smoke_job_checks_the_external_path_after_the_pods_metric_and_never_beside_keda(self):
@@ -381,3 +388,139 @@ class AdapterExternalTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ForecasterManifestTests(unittest.TestCase):
+    def test_the_forecaster_meets_the_restricted_standard(self):
+        text = (DEPLOY / "forecaster.yaml").read_text()
+        for setting in ("runAsNonRoot: true", "allowPrivilegeEscalation: false", 'capabilities: {drop: ["ALL"]}',
+                        "readOnlyRootFilesystem: true", "RuntimeDefault", "automountServiceAccountToken: false"):
+            with self.subTest(setting=setting):
+                self.assertIn(setting, text)
+        self.assertIn("namespace: iab", text)
+
+    def test_its_variables_are_the_ones_its_script_substitutes_and_sets(self):
+        used = set(re.findall(r"\$\{([A-Z_]+)\}", (DEPLOY / "forecaster.yaml").read_text()))
+        script = (SCRIPTS / "deploy-forecaster.sh").read_text()
+        listed = set(re.findall(r"\$\{([A-Z_]+)\}", re.search(r"envsubst '([^']*)'", script).group(1)))
+        self.assertEqual(used, listed)
+        for name in listed:
+            self.assertRegex(script, rf"export {name}=")
+
+    def test_it_runs_the_command_with_the_hpas_period_on_the_port_it_names(self):
+        text = (DEPLOY / "forecaster.yaml").read_text()
+        self.assertIn('"forecaster"', text)
+        self.assertIn('"--period", "15"', text)
+        self.assertIn('"--port", "9100"', text)
+        self.assertIn("containerPort: 9100", text)
+
+    def test_the_horizon_defaults_to_the_pod_startup(self):
+        self.assertIn('HORIZON_S="${HORIZON_S:-${STARTUP_S:-45}}"', (SCRIPTS / "deploy-forecaster.sh").read_text())
+
+
+class ForecastPathTests(unittest.TestCase):
+    def test_prometheus_scrapes_the_forecaster_on_its_port(self):
+        monitoring = (DEPLOY / "monitoring.yaml").read_text()
+        job = monitoring[monitoring.index("job_name: forecaster"):]
+        self.assertIn("regex: forecaster, action: keep", job)
+        self.assertIn('regex: "9100", action: keep', job)
+        self.assertIn("app: forecaster", (DEPLOY / "forecaster.yaml").read_text())
+
+    def test_the_adapter_serves_each_forecast_the_controller_publishes(self):
+        from inference_autoscaling_bench.forecaster import CLUSTER_SIGNALS, Step, exposition
+        monitoring = (DEPLOY / "monitoring.yaml").read_text()
+        served = set(re.search(r'iab_forecast_\(([a-z|]+)\)', monitoring).group(1).split("|"))
+        self.assertEqual(served, set(CLUSTER_SIGNALS))
+        published = exposition(Step(0, 1.0, 1.0, {s: 1.0 for s in CLUSTER_SIGNALS}), 1, 0)
+        for signal in CLUSTER_SIGNALS:
+            self.assertIn(f"\niab_forecast_{signal} ", "\n" + published)
+
+    def test_the_hpa_may_read_each_forecast_and_nothing_wider(self):
+        text = (DEPLOY / "adapter-external.yaml").read_text()
+        resources = re.search(r"resources: \[([^\]]*)\]", text).group(1).replace(" ", "").split(",")
+        for signal in ("concurrency", "queue", "utilization"):
+            self.assertIn(f"forecast_{signal}", resources)
+            self.assertIn(f"{signal}_sum", resources)
+        self.assertNotIn("*", resources)
+
+
+class PredictHpaTests(unittest.TestCase):
+    def test_every_signal_on_the_cluster_has_a_predictive_hpa(self):
+        from inference_autoscaling_bench.forecaster import CLUSTER_SIGNALS
+        self.assertEqual(sorted(p.stem for p in (DEPLOY / "hpa-predict").glob("*.yaml")), sorted(CLUSTER_SIGNALS))
+
+    def test_it_reads_the_signal_and_its_forecast_at_the_hpas_target(self):
+        for path in (DEPLOY / "hpa-predict").glob("*.yaml"):
+            text = path.read_text()
+            hpa = (DEPLOY / "hpa" / path.name).read_text()
+            with self.subTest(signal=path.stem):
+                self.assertEqual(re.findall(r"metric: \{name: (\w+)\}", text), [path.stem, f"forecast_{path.stem}"])
+                target = re.search(r"averageValue: (\"?[\w.]+\"?)", hpa).group(1)
+                self.assertEqual(re.findall(r"averageValue: (\"?[\w.]+\"?)", text), [target, target])
+                self.assertIn("type: Pods", text)
+                self.assertIn("type: External", text)
+
+    def test_it_has_the_hpas_bounds_window_and_name(self):
+        for path in (DEPLOY / "hpa-predict").glob("*.yaml"):
+            text = path.read_text()
+            hpa = (DEPLOY / "hpa" / path.name).read_text()
+            with self.subTest(signal=path.stem):
+                for line in ("minReplicas: ${MIN_REPLICAS}", "maxReplicas: ${MAX_REPLICAS}",
+                             "scaleDown: {stabilizationWindowSeconds: ${DOWN_WINDOW_S}}", "name: sim\n"):
+                    self.assertIn(line, text)
+                    self.assertIn(line, hpa)
+
+    def test_the_script_substitutes_what_the_manifests_use_with_the_hpas_defaults(self):
+        used = set()
+        for path in (DEPLOY / "hpa-predict").glob("*.yaml"):
+            used |= set(re.findall(r"\$\{([A-Z_]+)\}", path.read_text()))
+        script = (SCRIPTS / "apply-predict.sh").read_text()
+        listed = set(re.findall(r"\$\{([A-Z_]+)\}", re.search(r"envsubst '([^']*)'", script).group(1)))
+        self.assertEqual(used, listed)
+        defaults = re.search(r"export (MIN_REPLICAS=.*)", script).group(1)
+        self.assertEqual(defaults, re.search(r"export (MIN_REPLICAS=.*)", (SCRIPTS / "apply-hpa.sh").read_text()).group(1))
+
+    def test_the_script_deploys_the_forecaster_and_refuses_a_cluster_with_keda(self):
+        script = (SCRIPTS / "apply-predict.sh").read_text()
+        self.assertIn("scripts/deploy-forecaster.sh", script)
+        self.assertIn("kubectl get namespace keda", script)
+        self.assertIn("deploy/adapter-external.yaml", script)
+
+
+class PredictRunTests(unittest.TestCase):
+    def test_a_predict_run_applies_the_predictive_autoscaler(self):
+        run = (SCRIPTS / "run.sh").read_text()
+        self.assertIn('predict-*)     replicas="${MIN_REPLICAS:-2}"; signal="${policy#predict-}"; scaler=predict ;;', run)
+        branch = run.split('elif [ "$scaler" = predict ]; then', 1)[1].split("elif", 1)[0]
+        self.assertIn('scripts/apply-predict.sh "$signal"', branch)
+
+    def test_it_waits_for_both_metrics_before_the_first_request(self):
+        run = (SCRIPTS / "run.sh").read_text()
+        branch = run.split('elif [ "$scaler" = predict ]; then', 1)[1].split("elif", 1)[0]
+        self.assertIn('@.type=="Pods"', branch)
+        self.assertIn('@.type=="External"', branch)
+        self.assertIn('for value in "${values[@]}"; do', run)
+        self.assertLess(run.index('for value in "${values[@]}"'), run.index("cluster-run --policy"))
+
+    def test_the_script_parses(self):
+        subprocess.run(["bash", "-n", str(SCRIPTS / "run.sh")], check=True)
+
+
+class PredictSmokeTests(unittest.TestCase):
+    def test_the_cluster_workflow_smoke_tests_the_predictive_path_after_building_its_image(self):
+        text = (ROOT / ".github/workflows/cluster.yml").read_text()
+        smoke = text.split("keda-smoke:", 1)[0]
+        self.assertIn("run: scripts/smoke-predict.sh", smoke)
+        self.assertLess(smoke.index("scripts/build-client.sh"), smoke.index("scripts/smoke-predict.sh"))
+        self.assertLess(smoke.index("scripts/smoke-external.sh"), smoke.index("scripts/smoke-predict.sh"))
+
+    def test_the_smoke_test_checks_every_hop(self):
+        text = (SCRIPTS / "smoke-predict.sh").read_text()
+        for hop in ("scripts/apply-predict.sh concurrency", "iab_forecast_looks_total",
+                    "external.metrics.k8s.io/v1beta1/namespaces/$NS/forecast_concurrency", 'hpa_reads_both'):
+            self.assertIn(hop, text)
+
+    def test_the_smoke_workflow_runs_when_the_package_changes(self):
+        # the forecaster is the package, so a change to it must prove the predictive path again
+        text = (ROOT / ".github/workflows/cluster.yml").read_text()
+        self.assertIn('"inference_autoscaling_bench/**"', text)

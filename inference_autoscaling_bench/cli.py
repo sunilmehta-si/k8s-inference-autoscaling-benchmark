@@ -9,7 +9,7 @@ from pathlib import Path
 import json
 import time
 
-from . import __version__, client as load_client, cluster, compare, experiment, report, results, workload as workloads
+from . import __version__, client as load_client, cluster, compare, experiment, forecaster, report, results, workload as workloads
 from .metrics import summarize
 from .policies import SIGNALS, Bounds, Predictive
 from .sim import simulate
@@ -32,9 +32,10 @@ def cmd_policies(args) -> int:
     for name, (_, target) in SIGNALS.items():
         print(f"{'external-' + name:<24}the HPA on the sum of {name} from prometheus-adapter: KEDA's arithmetic, the adapter's path")
     for name in SIGNALS:
-        print(f"{'predict-' + name:<24}the HPA on {name}, scaling for the request rate forecast one pod startup ahead (model only)")
+        where = "model and cluster" if name in forecaster.CLUSTER_SIGNALS else "model only"
+        print(f"{'predict-' + name:<24}the HPA on {name}, scaling for the request rate forecast one pod startup ahead ({where})")
     print("\nA spec is [label=]policy[:key=value,...]. Keys: target, down, up_window, tolerance, up_pods, up_percent, startup, min, sync, route, lag, scrape;"
-          "\npredict- also takes horizon, alpha, beta and floor.")
+          "\npredict- also takes horizon, alpha, beta, floor and hop.")
     return 0
 
 
@@ -91,10 +92,41 @@ def cmd_client(args) -> int:
     return 0
 
 
+def cmd_forecaster(args) -> int:
+    """Runs inside the cluster beside the HPA for a predict- policy: publishes each signal scaled by the forecast."""
+    import signal
+    import threading
+
+    controller = forecaster.Controller(args.prometheus, forecaster.Forecaster(args.horizon, args.alpha, args.beta),
+                                       period_s=args.period, namespace=args.namespace)
+    server = forecaster.serve(controller, args.port)
+    loop = threading.Thread(target=controller.run, daemon=True)
+
+    def stop(*_):
+        controller.stop()
+        threading.Thread(target=server.shutdown, daemon=True).start()   # shutdown() waits for serve_forever's own thread
+
+    signal.signal(signal.SIGTERM, stop)
+    print(f"forecasting the arrival rate {args.horizon:g} s ahead every {args.period:g} s from {args.prometheus}; "
+          f"/metrics on port {server.server_address[1]}", file=sys.stderr, flush=True)
+    loop.start()
+    try:
+        server.serve_forever()
+    finally:
+        controller.stop()
+        server.server_close()
+    return 0
+
+
 def cmd_cluster_run(args) -> int:
     spec = _specs([args.policy])[0]
-    if isinstance(spec.make(), Predictive):
-        raise SystemExit("iab: a predictive policy is modelled only; the cluster runs static-N, hpa-, keda- and external- policies")
+    policy = spec.make()
+    if isinstance(policy, Predictive) and (policy.signal not in forecaster.CLUSTER_SIGNALS
+                                           or args.policy != f"predict-{policy.signal}"):
+        # The cluster's forecaster has the model's defaults and the HPA's own targets; a label or an option would name a
+        # policy the cluster does not run, and there is no request-rate metric to scale on.
+        raise SystemExit(f"iab: the cluster runs predict-{{{','.join(forecaster.CLUSTER_SIGNALS)}}} with the model's "
+                         f"defaults, not {args.policy!r}")
     w = workloads.load(args.workload)
     document = cluster.run_on_cluster(spec, w, args.seed, Path(args.workload), image=args.image)
     cluster.write(args.out, document)
@@ -118,6 +150,16 @@ def cmd_recompare(args) -> int:
     doc = compare.rebuild(doc, w)
     compare.write(args.directory, doc)
     print(f"{len(doc['rows'])} cluster runs compared with the simulation again -> {args.directory}")
+    return 0
+
+
+def cmd_verdict(args) -> int:
+    docs = [compare.read(d) for d in args.directories]
+    for key in args.metric:
+        found = compare.verdict(docs, args.challenger, args.baseline, key)
+        counts = "; ".join(f"better on {d['better']}, worse on {d['worse']} of {d['seeds']} seeds"
+                           for d in found["dispatches"])
+        print(f"{args.challenger} against {args.baseline}, {key}: {found['verdict']} ({counts})")
     return 0
 
 
@@ -167,6 +209,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--timeout", type=float, default=600.0)
     p.set_defaults(func=cmd_client)
 
+    p = sub.add_parser("forecaster", help="publish each signal scaled by the rate's forecast, for a predict- policy's HPA "
+                                           "(runs inside the cluster)")
+    p.add_argument("--prometheus", default="http://prometheus.monitoring.svc:9090")
+    p.add_argument("--namespace", default=forecaster.NAMESPACE)
+    p.add_argument("--horizon", type=float, default=45.0, help="seconds ahead: the pod startup, as in the model")
+    p.add_argument("--alpha", type=float, default=0.5)
+    p.add_argument("--beta", type=float, default=0.3)
+    p.add_argument("--period", type=float, default=15.0, help="seconds between looks: the HPA's sync period")
+    p.add_argument("--port", type=int, default=9100)
+    p.set_defaults(func=cmd_forecaster)
+
     p = sub.add_parser("cluster-run", help="one policy and seed on the kind cluster (CI only: needs the kind-iab context)")
     p.add_argument("--policy", required=True, metavar="SPEC")
     p.add_argument("--seed", type=int, default=1)
@@ -187,11 +240,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--workload", required=True)
     p.set_defaults(func=cmd_recompare)
 
+    p = sub.add_parser("verdict", help="apply the methodology's rule to several dispatches of the same cluster comparison")
+    p.add_argument("directories", nargs="+", help="directories iab compare wrote, one per dispatch")
+    p.add_argument("--challenger", default="predict-concurrency")
+    p.add_argument("--baseline", default="hpa-concurrency")
+    p.add_argument("--metric", action="append", default=None, help="repeat; goodput, ttft_p95_ms and replica_seconds by default")
+    p.set_defaults(func=cmd_verdict)
+
     p = sub.add_parser("report", help="render README.md and chart.svg again from a dataset's runs.json")
     p.add_argument("directory")
     p.set_defaults(func=cmd_report)
 
     args = parser.parse_args(argv)
+    if getattr(args, "func", None) is cmd_verdict and not args.metric:
+        args.metric = ["goodput", "ttft_p95_ms", "replica_seconds"]
     try:
         return args.func(args)
     except (ValueError, OSError, RuntimeError) as err:
