@@ -188,10 +188,10 @@ def scaled(metric: float, rate: float, rate_ahead: float) -> float | None:
 class Predictive(Hpa):
     def __init__(self, signal: str, horizon_s: float = 45.0, alpha: float = 0.5, beta: float = 0.3,
                  floor: bool = True, name: str | None = None, hop_s: float = 0.0, **hpa):
-        if horizon_s < 0:
-            raise ValueError("the horizon cannot be negative")
-        if hop_s < 0:
-            raise ValueError("the hop cannot be negative")
+        if not math.isfinite(horizon_s) or horizon_s < 0:
+            raise ValueError(f"the horizon must be finite and not negative, not {horizon_s:g}")
+        if not math.isfinite(hop_s) or hop_s < 0:
+            raise ValueError(f"the hop must be finite and not negative, not {hop_s:g}")
         super().__init__(signal, name=name or f"predict-{signal}", **hpa)
         self.horizon_s = horizon_s
         self.forecaster = Holt(alpha, beta)

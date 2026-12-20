@@ -163,8 +163,9 @@ class Forecaster:
     has no forecast to act on."""
 
     def __init__(self, horizon_s: float = 45.0, alpha: float = 0.5, beta: float = 0.3, window_s: float = RATE_WINDOW_S):
-        if horizon_s < 0:
-            raise ValueError("the horizon cannot be negative")
+        # A NaN passes every comparison: --horizon nan published a forecast of 0 for the whole run without a word.
+        if not math.isfinite(horizon_s) or horizon_s < 0:
+            raise ValueError(f"the horizon must be a finite number of seconds, at least 0, not {horizon_s:g}")
         self.horizon_s = horizon_s
         self.holt = Holt(alpha, beta)
         self.arrivals = Arrivals(window_s)
@@ -210,8 +211,9 @@ class Controller:
     def __init__(self, prometheus: str, forecaster: Forecaster, period_s: float = 15.0, namespace: str = NAMESPACE,
                  fetch: Fetch = http_get, clock: Callable[[], float] = time.monotonic, log: TextIO = sys.stdout,
                  wall: Callable[[], float] = time.time):
-        if period_s <= 0:
-            raise ValueError("the period must be positive")
+        # --period nan or inf made the loop's wait max(0, nan) = 0: it looked at Prometheus as fast as it could.
+        if not math.isfinite(period_s) or period_s <= 0:
+            raise ValueError(f"the period must be a positive, finite number of seconds, not {period_s:g}")
         self.prometheus, self.forecaster, self.period_s, self.namespace = prometheus, forecaster, period_s, namespace
         self.fetch, self.clock, self.log, self.wall = fetch, clock, log, wall
         self.started = clock()

@@ -353,6 +353,19 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Controller("http://p:9090", Forecaster(), period_s=0)
 
+    def test_nan_and_infinity_are_refused_for_the_period_and_the_horizon(self):
+        from inference_autoscaling_bench.forecaster import Controller, Forecaster
+        from inference_autoscaling_bench.policies import Predictive
+        for value in (float("nan"), float("inf")):
+            with self.subTest(period=value), self.assertRaises(ValueError):
+                Controller("http://p:9090", Forecaster(), period_s=value)
+            with self.subTest(horizon=value), self.assertRaises(ValueError):
+                Forecaster(horizon_s=value)
+            with self.subTest(model_horizon=value), self.assertRaises(ValueError):
+                Predictive("concurrency", horizon_s=value)
+            with self.subTest(hop=value), self.assertRaises(ValueError):
+                Predictive("concurrency", hop_s=value)
+
     def test_run_ticks_on_its_own_schedule_until_stopped(self):
         import io
         import threading
