@@ -1,13 +1,14 @@
 """Set the cluster's runs beside the simulation's, seed by seed.
 
 The simulation is run here, not read from a file: for each cluster run it gets the same workload, the same seed (so the
-same trace), the same policy and the same pod startup, minimum, maximum and scale-down window the cluster was given. Any
-difference is then the model's, not the setup's. It is run four times: with one shared queue, the default; with a queue
-per pod (`route=pod`), which is closer to a Kubernetes Service; with a queue per pod and the cluster's metrics lag
-(`lag=METRICS_LAG_S`): Prometheus scrapes every 15 s and the recording rules the adapter serves are evaluated every 15 s,
-so the autoscaler acts on a signal up to 30 s old (deploy/monitoring.yaml; a test holds the two together); and with a
-queue per pod and that pipeline modelled piece by piece (`scrape=SCRAPE_S`): each pod scraped every 15 s at its own
-offset, a rule evaluated every 15 s at its own offset, and the autoscaler reading the latest evaluation."""
+same trace), the same policy and the same pod startup, minimum, maximum, scale-down window and, for a `predict-` run,
+forecast horizon the cluster was given. Any difference is then the model's, not the setup's. It is run four times: with
+one shared queue, the default; with a queue per pod (`route=pod`), which is closer to a Kubernetes Service; with a
+queue per pod and the cluster's metrics lag (`lag=METRICS_LAG_S`): Prometheus scrapes every 15 s and the recording
+rules the adapter serves are evaluated every 15 s, so the autoscaler acts on a signal up to 30 s old
+(deploy/monitoring.yaml; a test holds the two together); and with a queue per pod and that pipeline modelled piece by
+piece (`scrape=SCRAPE_S`): each pod scraped every 15 s at its own offset, a rule evaluated every 15 s at its own
+offset, and the autoscaler reading the latest evaluation."""
 from __future__ import annotations
 
 import json
@@ -244,7 +245,9 @@ def simulate_like(run: dict, workload: Workload, pod_queues: bool = False, lag_s
                + (",route=pod" if pod_queues else "") + (f",lag={lag_s:g}" if lag_s else "") + (f",scrape={scrape_s:g}" if scrape_s else "")
                # The scraped model is the cluster's pipeline piece by piece, and a predict- run's forecast takes one more
                # piece: Prometheus scrapes the forecaster before the adapter can serve what it published.
-               + (f",hop={scrape_s:g}" if scrape_s and policy.startswith("predict-") else ""))
+               + (f",hop={scrape_s:g}" if scrape_s and policy.startswith("predict-") else "")
+               # The forecaster's horizon is HORIZON_S, one pod startup unless the run set another: the model looks as far.
+               + (f",horizon={cfg['horizon_s']:g}" if policy.startswith("predict-") and "horizon_s" in cfg else ""))
     spec = parse(f"{policy}:{options}")
     rows, _ = run_matrix(workload, [spec], [run["summary"]["seed"]], Bounds(cfg["min_replicas"], cfg["max_replicas"]))
     return {k: v for k, v in rows[0].items() if k not in ("policy", "seed")}

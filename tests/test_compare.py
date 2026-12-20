@@ -300,6 +300,18 @@ class PredictCompareTests(unittest.TestCase):
         self.assertIn("scale-down window 300 s", with_predict)
 
 
+    def test_a_predict_run_is_simulated_with_the_horizon_its_forecaster_had(self):
+        # HORIZON_S can differ from STARTUP_S; the run records it, and the model used to look one startup ahead anyway.
+        run = cluster_run("predict-concurrency", startup=20.0)
+        run["config"]["horizon_s"] = 60.0
+        burst = workload.load(ROOT / "workloads/burst.json")
+        got = compare.simulate_like(run, burst)
+        rows, _ = experiment.run_matrix(burst, [spec.parse("predict-concurrency:startup=20,down=300,horizon=60")], [1],
+                                        Bounds(2, 32))
+        self.assertEqual(got, {k: v for k, v in rows[0].items() if k not in ("policy", "seed")})
+        self.assertNotEqual(got, compare.simulate_like(cluster_run("predict-concurrency", startup=20.0), burst))
+
+
 class PredictHopTests(unittest.TestCase):
     def test_only_the_scraped_model_of_a_predict_run_has_the_hop(self):
         from unittest import mock
