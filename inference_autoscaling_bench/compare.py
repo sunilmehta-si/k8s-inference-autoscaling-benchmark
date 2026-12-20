@@ -1,13 +1,14 @@
 """Set the cluster's runs beside the simulation's, seed by seed.
 
 The simulation is run here, not read from a file: for each cluster run it gets the same workload, the same seed (so the
-same trace), the same policy and the same pod startup, minimum, maximum and scale-down window the cluster was given. Any
-difference is then the model's, not the setup's. It is run four times: with one shared queue, the default; with a queue
-per pod (`route=pod`), which is closer to a Kubernetes Service; with a queue per pod and the cluster's metrics lag
-(`lag=METRICS_LAG_S`): Prometheus scrapes every 15 s and the recording rules the adapter serves are evaluated every 15 s,
-so the autoscaler acts on a signal up to 30 s old (deploy/monitoring.yaml; a test holds the two together); and with a
-queue per pod and that pipeline modelled piece by piece (`scrape=SCRAPE_S`): each pod scraped every 15 s at its own
-offset, a rule evaluated every 15 s at its own offset, and the autoscaler reading the latest evaluation."""
+same trace), the same policy and the same pod startup, minimum, maximum, scale-down window and, for a `predict-` run,
+forecast horizon the cluster was given. Any difference is then the model's, not the setup's. It is run four times: with
+one shared queue, the default; with a queue per pod (`route=pod`), which is closer to a Kubernetes Service; with a
+queue per pod and the cluster's metrics lag (`lag=METRICS_LAG_S`): Prometheus scrapes every 15 s and the recording
+rules the adapter serves are evaluated every 15 s, so the autoscaler acts on a signal up to 30 s old
+(deploy/monitoring.yaml; a test holds the two together); and with a queue per pod and that pipeline modelled piece by
+piece (`scrape=SCRAPE_S`): each pod scraped every 15 s at its own offset, a rule evaluated every 15 s at its own
+offset, and the autoscaler reading the latest evaluation."""
 from __future__ import annotations
 
 import json
@@ -195,8 +196,18 @@ def forecaster_section(doc: dict) -> list[str]:
 def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodput") -> dict:
     """The methodology's rule for a claim on the cluster, over several dispatches of the same seeds: the challenger is
     better (or worse) only when it is so on every seed of every dispatch; anything else is not separable from the
-    run-to-run spread. Returns the verdict with the count of seeds each way, per dispatch."""
-    direction = BETTER.get(key, 1)
+    run-to-run spread. Returns the verdict with the count of seeds each way, per dispatch. Only a metric with a better
+    direction has a verdict: more pods or more scaling events is neither better nor worse."""
+    if key not in BETTER:
+        raise ValueError(f"{key!r} has no better direction to judge; choose from {', '.join(BETTER)}")
+    direction = BETTER[key]
+    seen = []
+    for doc in docs:
+        # The same runs given twice (one directory named twice, or a copy) would pass the rule with one dispatch's luck.
+        runs = sorted((r["policy"], r["seed"], json.dumps(r["cluster"], sort_keys=True)) for r in doc["rows"])
+        if runs in seen:
+            raise ValueError("the same dispatch is given twice: a claim needs separate dispatches of the same seeds")
+        seen.append(runs)
     per_dispatch = []
     for doc in docs:
         theirs = {r["seed"]: r["cluster"][key] for r in doc["rows"] if r["policy"] == challenger}
@@ -234,7 +245,9 @@ def simulate_like(run: dict, workload: Workload, pod_queues: bool = False, lag_s
                + (",route=pod" if pod_queues else "") + (f",lag={lag_s:g}" if lag_s else "") + (f",scrape={scrape_s:g}" if scrape_s else "")
                # The scraped model is the cluster's pipeline piece by piece, and a predict- run's forecast takes one more
                # piece: Prometheus scrapes the forecaster before the adapter can serve what it published.
-               + (f",hop={scrape_s:g}" if scrape_s and policy.startswith("predict-") else ""))
+               + (f",hop={scrape_s:g}" if scrape_s and policy.startswith("predict-") else "")
+               # The forecaster's horizon is HORIZON_S, one pod startup unless the run set another: the model looks as far.
+               + (f",horizon={cfg['horizon_s']:g}" if policy.startswith("predict-") and "horizon_s" in cfg else ""))
     spec = parse(f"{policy}:{options}")
     rows, _ = run_matrix(workload, [spec], [run["summary"]["seed"]], Bounds(cfg["min_replicas"], cfg["max_replicas"]))
     return {k: v for k, v in rows[0].items() if k not in ("policy", "seed")}

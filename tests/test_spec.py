@@ -56,6 +56,15 @@ class ParseTests(unittest.TestCase):
             with self.subTest(spec=bad), self.assertRaisesRegex(ValueError, reason):
                 spec.parse(bad)
 
+    def test_nan_and_infinity_are_refused_wherever_a_number_goes(self):
+        texts = [f"hpa-queue:{key}={value}" for key in ("target", "down", "up_window", "tolerance", "up_percent")
+                 for value in ("nan", "inf", "-inf")]
+        texts += [f"predict-rps:{key}={value}" for key in ("horizon", "alpha", "beta", "hop") for value in ("nan", "inf")]
+        texts += [f"static-4:{key}={value}" for key in ("startup", "sync", "lag", "scrape") for value in ("nan", "inf")]
+        for text in texts:
+            with self.subTest(spec=text), self.assertRaisesRegex(ValueError, "must be a finite number"):
+                spec.parse(text)
+
     def test_an_option_given_twice_is_refused(self):
         for text in ("hpa-queue:target=2,target=3", "static-4:startup=10,startup=20", "predict-rps:horizon=30, horizon=60"):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "set twice"):

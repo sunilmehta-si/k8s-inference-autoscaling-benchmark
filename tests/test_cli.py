@@ -227,11 +227,20 @@ class VerdictCommandTests(unittest.TestCase):
         self.assertIn("ttft_p95_ms:", out)
         self.assertIn("replica_seconds:", out)
 
-    def test_a_dispatch_twice_reads_as_two(self):
+    def test_a_dispatch_twice_is_refused_not_read_as_two(self):
+        # Naming one dispatch twice used to pass the rule's "every seed of every dispatch" on one dispatch's seeds.
         d = str(ROOT / "results/predictive-cluster/ramp-300/dispatch-1")
-        code, out, _ = run_cli("verdict", d, d, "--metric", "goodput")
-        self.assertIn("goodput: better on every seed of every dispatch", out)
-        self.assertNotIn("ttft_p95_ms", out)
+        code, out, err = run_cli("verdict", d, d, "--metric", "goodput")
+        self.assertEqual(code, 1)
+        self.assertNotIn("better on every seed", out)
+        self.assertIn("the same dispatch is given twice", err)
+
+
+    def test_a_metric_without_a_direction_is_refused_not_judged(self):
+        d = str(ROOT / "results/predictive-cluster/ramp-300/dispatch-1")
+        code, _, err = run_cli("verdict", d, "--metric", "peak_replicas")
+        self.assertEqual(code, 1)
+        self.assertIn("'peak_replicas' has no better direction to judge", err)
 
 
 class ClusterDocResultsTests(unittest.TestCase):

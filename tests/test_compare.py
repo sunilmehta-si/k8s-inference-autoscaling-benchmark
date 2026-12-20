@@ -300,6 +300,18 @@ class PredictCompareTests(unittest.TestCase):
         self.assertIn("scale-down window 300 s", with_predict)
 
 
+    def test_a_predict_run_is_simulated_with_the_horizon_its_forecaster_had(self):
+        # HORIZON_S can differ from STARTUP_S; the run records it, and the model used to look one startup ahead anyway.
+        run = cluster_run("predict-concurrency", startup=20.0)
+        run["config"]["horizon_s"] = 60.0
+        burst = workload.load(ROOT / "workloads/burst.json")
+        got = compare.simulate_like(run, burst)
+        rows, _ = experiment.run_matrix(burst, [spec.parse("predict-concurrency:startup=20,down=300,horizon=60")], [1],
+                                        Bounds(2, 32))
+        self.assertEqual(got, {k: v for k, v in rows[0].items() if k not in ("policy", "seed")})
+        self.assertNotEqual(got, compare.simulate_like(cluster_run("predict-concurrency", startup=20.0), burst))
+
+
 class PredictHopTests(unittest.TestCase):
     def test_only_the_scraped_model_of_a_predict_run_has_the_hop(self):
         from unittest import mock
@@ -414,9 +426,23 @@ class VerdictTests(unittest.TestCase):
                          "one dispatch: no claim")
 
     def test_lower_is_better_for_the_tail(self):
-        found = compare.verdict([self.dispatch([(4000, 3000)], "ttft_p95_ms")] * 2, "predict-concurrency", "hpa-concurrency",
-                                "ttft_p95_ms")
+        found = compare.verdict([self.dispatch([(4000, 3000)], "ttft_p95_ms"), self.dispatch([(4100, 3500)], "ttft_p95_ms")],
+                                "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")
         self.assertEqual(found["verdict"], "better on every seed of every dispatch")
+
+    def test_the_same_dispatch_twice_is_not_two(self):
+        one = self.dispatch([(0.89, 0.91), (0.90, 0.92)])
+        copy = json.loads(json.dumps(one))
+        with self.assertRaisesRegex(ValueError, "the same dispatch is given twice"):
+            compare.verdict([one, copy], "predict-concurrency", "hpa-concurrency")
+
+    def test_a_metric_with_no_better_direction_has_no_verdict(self):
+        # More pods at the peak is not "better"; it used to be judged as if higher were better, and a misspelt metric
+        # fell through to a KeyError.
+        for key in ("peak_replicas", "scale_ups", "goodptu"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "no better direction"):
+                compare.verdict([self.dispatch([(2, 3)], key), self.dispatch([(2, 4)], key)], "predict-concurrency",
+                                "hpa-concurrency", key)
 
     def test_a_dispatch_without_the_pair_is_an_error(self):
         with self.assertRaises(ValueError):

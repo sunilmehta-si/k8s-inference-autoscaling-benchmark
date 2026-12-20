@@ -122,6 +122,29 @@ class QueryTests(unittest.TestCase):
             query("http://p:9090", "up", fetch=lambda url: b"<html>")
 
 
+    def test_an_answer_of_the_wrong_shape_is_a_runtime_error_not_a_crash(self):
+        # The controller's loop skips a look on RuntimeError and nothing else: anything else ended the loop for good,
+        # and the HPA kept reading the last forecast published.
+        import http.client
+        import json
+        from inference_autoscaling_bench.forecaster import query
+
+        def cut_short(url):
+            raise http.client.IncompleteRead(b'{"status":')
+
+        shapes = [b"[]", b"null", json.dumps({"status": "success", "data": None}).encode(),
+                  json.dumps({"status": "success", "data": {"resultType": "vector", "result": None}}).encode(),
+                  json.dumps({"status": "success", "data": {"resultType": "vector", "result": [{"metric": {}}]}}).encode(),
+                  json.dumps({"status": "success", "data": {"resultType": "vector",
+                                                            "result": [{"metric": {}, "value": [1, "x"]}]}}).encode(),
+                  json.dumps({"status": "success", "data": {"resultType": "vector", "result": ["sim-a"]}}).encode()]
+        for answer in shapes:
+            with self.subTest(answer=answer), self.assertRaises(RuntimeError):
+                query("http://p:9090", "up", fetch=lambda url, answer=answer: answer)
+        with self.assertRaisesRegex(RuntimeError, "did not answer"):
+            query("http://p:9090", "up", fetch=cut_short)
+
+
 class FakePrometheus:
     """Answers the controller's queries from a table of query -> series."""
 
@@ -330,6 +353,19 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Controller("http://p:9090", Forecaster(), period_s=0)
 
+    def test_nan_and_infinity_are_refused_for_the_period_and_the_horizon(self):
+        from inference_autoscaling_bench.forecaster import Controller, Forecaster
+        from inference_autoscaling_bench.policies import Predictive
+        for value in (float("nan"), float("inf")):
+            with self.subTest(period=value), self.assertRaises(ValueError):
+                Controller("http://p:9090", Forecaster(), period_s=value)
+            with self.subTest(horizon=value), self.assertRaises(ValueError):
+                Forecaster(horizon_s=value)
+            with self.subTest(model_horizon=value), self.assertRaises(ValueError):
+                Predictive("concurrency", horizon_s=value)
+            with self.subTest(hop=value), self.assertRaises(ValueError):
+                Predictive("concurrency", hop_s=value)
+
     def test_run_ticks_on_its_own_schedule_until_stopped(self):
         import io
         import threading
@@ -348,6 +384,39 @@ class ControllerTests(unittest.TestCase):
         thread.join(timeout=5)
         self.assertFalse(thread.is_alive())
         self.assertEqual(len(ticks), 3)
+
+
+    def test_the_loop_outlives_a_tick_that_fails_unexpectedly(self):
+        import io
+        import json
+        import threading
+        from inference_autoscaling_bench.forecaster import Controller, Forecaster
+        prometheus = FakePrometheus(cluster_answers({"a": 0}, {"a": 0}, concurrency=(1,)))
+        calls = []
+
+        def flaky(url):
+            calls.append(url)
+            if len(calls) == 1:
+                raise LookupError("a bug in a look")
+            return prometheus(url)
+
+        log = io.StringIO()
+        controller = Controller("http://p:9090", Forecaster(), period_s=0.01, fetch=flaky, log=log)
+        original = controller.tick
+
+        def tick():
+            step = original()
+            if controller.looks >= 2:
+                controller.stop()
+            return step
+
+        controller.tick = tick
+        thread = threading.Thread(target=controller.run)
+        thread.start()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual((controller.failures, controller.looks), (1, 2))
+        self.assertIn("LookupError: a bug in a look", json.loads(log.getvalue().splitlines()[0])["error"])
 
 
 class ServeTests(unittest.TestCase):

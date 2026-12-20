@@ -88,17 +88,29 @@ def _send(host: str, port: int, base: str, request: Request, model: str, start: 
             if data == b"[DONE]":
                 break
             chunk = json.loads(data)
+            # Anything but an object, or choices that are not objects, would raise inside this thread and leave the
+            # result as it stood: status 200, a first token and no error, counted as answered.
+            if not isinstance(chunk, dict) or not isinstance(chunk.get("choices") or [], list) or not all(
+                    isinstance(choice, dict) for choice in chunk.get("choices") or []):
+                raise ValueError(f"a stream event that is not a chat completion chunk: {data[:100]!r}")
+            if chunk.get("error"):
+                # A server that fails after the stream has begun cannot change the status; vLLM sends the error as an
+                # event, {"error": {"message": ...}}, then [DONE]. The request was not answered.
+                error = chunk["error"]
+                message = error.get("message") if isinstance(error, dict) else error
+                result.error = f"the stream reported an error: {message}"[:300]
+                break
             for choice in chunk.get("choices") or []:
                 if (choice.get("delta") or {}).get("content"):
                     if result.ttft_s is None:
                         result.ttft_s = round(time.monotonic() - sent, 4)
                     result.output_chunks += 1
             usage = chunk.get("usage")
-            if usage:
+            if isinstance(usage, dict):
                 result.prompt_tokens = usage.get("prompt_tokens")
                 result.completion_tokens = usage.get("completion_tokens")
         result.e2e_s = round(time.monotonic() - sent, 4)
-        if result.ttft_s is None:
+        if result.ttft_s is None and result.error is None:
             result.error = "the stream ended without a content chunk"
     except (OSError, http.client.HTTPException, ValueError, socket.timeout) as exc:
         result.status = 0 if result.status in (0, 200) else result.status

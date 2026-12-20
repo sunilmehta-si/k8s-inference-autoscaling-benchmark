@@ -22,6 +22,7 @@ sums the latest samples, and the autoscaler reads the latest evaluation; not com
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from typing import Callable
 
@@ -142,6 +143,11 @@ def with_route(text: str, route: str) -> str:
 
 def _number(kind, what, value):
     try:
-        return kind(value)
+        number = kind(value)
     except ValueError:
         raise ValueError(f"{what} must be a number, not {value!r}") from None
+    # float() reads "nan" and "inf": a NaN passes every "must be positive" check (every comparison with it is false) and
+    # then silently does nothing, so sync=nan ran with no autoscaler and lag=nan acted on the first sample all run.
+    if not math.isfinite(number):
+        raise ValueError(f"{what} must be a finite number, not {value!r}")
+    return number

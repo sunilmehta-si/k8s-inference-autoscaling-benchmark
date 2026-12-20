@@ -13,6 +13,7 @@ own; a pod that is gone is left out, since what it finished after the last look 
 """
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import sys
@@ -99,14 +100,20 @@ def query(prometheus: str, promql: str, by: str = "pod", fetch: Fetch = http_get
     url = f"{prometheus.rstrip('/')}/api/v1/query?{urllib.parse.urlencode({'query': promql})}"
     try:
         body = json.loads(fetch(url))
-    except (OSError, ValueError) as err:
+    # A response cut short raises http.client.IncompleteRead, which is not an OSError: it would end the controller's loop.
+    except (OSError, ValueError, http.client.HTTPException) as err:
         raise RuntimeError(f"Prometheus did not answer {promql!r}: {err}") from None
-    if body.get("status") != "success" or body.get("data", {}).get("resultType") != "vector":
+    data = body.get("data") if isinstance(body, dict) else None
+    if (not isinstance(data, dict) or body.get("status") != "success" or data.get("resultType") != "vector"
+            or not isinstance(data.get("result"), list)):
         raise RuntimeError(f"Prometheus did not return a vector for {promql!r}: {str(body)[:200]}")
     values = {}
-    for series in body["data"]["result"]:
-        key = series.get("metric", {}).get(by, "")
-        value = float(series["value"][1])
+    for series in data["result"]:
+        try:
+            key = (series.get("metric") or {}).get(by, "")
+            value = float(series["value"][1])
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+            raise RuntimeError(f"Prometheus returned a series without a value for {promql!r}: {str(series)[:200]}") from None
         if math.isfinite(value):   # Prometheus writes NaN for 0/0 and Inf for x/0; neither is a count
             values[key] = value
     return values
@@ -156,8 +163,9 @@ class Forecaster:
     has no forecast to act on."""
 
     def __init__(self, horizon_s: float = 45.0, alpha: float = 0.5, beta: float = 0.3, window_s: float = RATE_WINDOW_S):
-        if horizon_s < 0:
-            raise ValueError("the horizon cannot be negative")
+        # A NaN passes every comparison: --horizon nan published a forecast of 0 for the whole run without a word.
+        if not math.isfinite(horizon_s) or horizon_s < 0:
+            raise ValueError(f"the horizon must be a finite number of seconds, at least 0, not {horizon_s:g}")
         self.horizon_s = horizon_s
         self.holt = Holt(alpha, beta)
         self.arrivals = Arrivals(window_s)
@@ -203,8 +211,9 @@ class Controller:
     def __init__(self, prometheus: str, forecaster: Forecaster, period_s: float = 15.0, namespace: str = NAMESPACE,
                  fetch: Fetch = http_get, clock: Callable[[], float] = time.monotonic, log: TextIO = sys.stdout,
                  wall: Callable[[], float] = time.time):
-        if period_s <= 0:
-            raise ValueError("the period must be positive")
+        # --period nan or inf made the loop's wait max(0, nan) = 0: it looked at Prometheus as fast as it could.
+        if not math.isfinite(period_s) or period_s <= 0:
+            raise ValueError(f"the period must be a positive, finite number of seconds, not {period_s:g}")
         self.prometheus, self.forecaster, self.period_s, self.namespace = prometheus, forecaster, period_s, namespace
         self.fetch, self.clock, self.log, self.wall = fetch, clock, log, wall
         self.started = clock()
@@ -235,10 +244,18 @@ class Controller:
             return exposition(self.latest, self.looks, self.failures)
 
     def run(self) -> None:
-        """Tick every period until stopped, on the period's own schedule rather than period after each tick."""
+        """Tick every period until stopped, on the period's own schedule rather than period after each tick. A tick that
+        fails in a way no look anticipated is counted and logged like a failed look: the loop must outlive it, or the
+        HPA reads the last published forecast for the rest of the run while /healthz still answers."""
         next_at = self.clock()
         while not self._stop.is_set():
-            self.tick()
+            try:
+                self.tick()
+            except Exception as err:   # noqa: BLE001 - whatever it was, the next look may succeed
+                with self.lock:
+                    self.failures += 1
+                print(json.dumps({"t": round(self.clock() - self.started, 3), "epoch": round(self.wall(), 3),
+                                  "error": f"{type(err).__name__}: {err}"[:300]}), file=self.log, flush=True)
             next_at += self.period_s
             self._stop.wait(max(0.0, next_at - self.clock()))
 

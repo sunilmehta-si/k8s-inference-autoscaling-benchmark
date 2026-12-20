@@ -59,6 +59,15 @@ class ValidationTests(unittest.TestCase):
             with self.subTest(slo=slo), self.assertRaisesRegex(ValueError, "must be positive"):
                 workload.from_dict(spec(slo_ttft_s=slo))
 
+    def test_nan_and_infinity_are_refused(self):
+        nan, inf = float("nan"), float("inf")
+        for changes in ({"schedule": [[0, nan], [100, 1]]}, {"schedule": [[0, 1], [100, inf]]}, {"slo_ttft_s": inf},
+                        {"duration_s": inf, "schedule": [[0, 1], [inf, 1]]}, {"slo_ttft_s": nan},
+                        {"prompt_tokens": {"median": inf, "sigma": 0.5, "max": 1000}},
+                        {"output_tokens": {"median": 50, "sigma": nan, "max": 500}}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "must be finite"):
+                workload.from_dict(spec(**changes))
+
     def test_every_committed_workload_loads(self):
         for path in sorted((ROOT / "workloads").glob("*.json")):
             with self.subTest(path=path.name):

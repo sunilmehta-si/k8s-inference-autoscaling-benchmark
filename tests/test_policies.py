@@ -155,6 +155,19 @@ class ConstructionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Hpa("queue", target=0)
 
+    def test_behavior_the_api_server_refuses_is_refused(self):
+        # Negative limits used to cap a scale-up below the current count: up_pods=-3,up_percent=-100 took 4 pods that
+        # asked for 32 down to 1.
+        self.assertRaises(ValueError, Hpa, "concurrency", up_pods=-3, up_percent=-100)
+        for options in ({"up_pods": -3}, {"up_pods": 0, "up_percent": 0}, {"up_percent": -50}, {"down_window_s": -1},
+                        {"down_window_s": 3601}, {"up_window_s": -15}, {"tolerance": -0.1}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                Hpa("queue", **options)
+            with self.subTest(predictive=options), self.assertRaises(ValueError):
+                Predictive("queue", **options)
+        Hpa("queue", down_window_s=3600, up_window_s=0, tolerance=0)   # the limits themselves are allowed
+        Hpa("queue", up_pods=0)                                          # a limit of 0: that policy left out
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -104,6 +104,18 @@ class Hpa(Policy):
         self.target = default_target if target is None else target
         if self.target <= 0:
             raise ValueError("the target must be positive")
+        # What the API server refuses in an HPA's behavior (pkg/apis/autoscaling/validation): a stabilization window
+        # outside 0 to 3600 s, a negative tolerance, a scaling policy whose value is not above zero. Here a limit of 0
+        # stands for that policy left out, so only a negative one, or both at 0 (no scale-up at all), is refused. A
+        # negative pod limit would turn a scale-up into a scale-down.
+        for what, window in (("scale-down window", down_window_s), ("scale-up window", up_window_s)):
+            if not 0 <= window <= 3600:
+                raise ValueError(f"the {what} must be between 0 and 3600 s, not {window:g}")
+        if tolerance < 0:
+            raise ValueError(f"the tolerance cannot be negative, not {tolerance:g}")
+        if up_pods < 0 or up_percent < 0 or up_pods == up_percent == 0:
+            raise ValueError(f"the scale-up limit needs pods or percent above zero and neither negative, not {up_pods:g} "
+                             f"pods and {up_percent:g}%")
         self.down_window_s, self.up_window_s = down_window_s, up_window_s
         self.tolerance, self.up_pods, self.up_percent = tolerance, up_pods, up_percent
         self.external = external
@@ -176,10 +188,10 @@ def scaled(metric: float, rate: float, rate_ahead: float) -> float | None:
 class Predictive(Hpa):
     def __init__(self, signal: str, horizon_s: float = 45.0, alpha: float = 0.5, beta: float = 0.3,
                  floor: bool = True, name: str | None = None, hop_s: float = 0.0, **hpa):
-        if horizon_s < 0:
-            raise ValueError("the horizon cannot be negative")
-        if hop_s < 0:
-            raise ValueError("the hop cannot be negative")
+        if not math.isfinite(horizon_s) or horizon_s < 0:
+            raise ValueError(f"the horizon must be finite and not negative, not {horizon_s:g}")
+        if not math.isfinite(hop_s) or hop_s < 0:
+            raise ValueError(f"the hop must be finite and not negative, not {hop_s:g}")
         super().__init__(signal, name=name or f"predict-{signal}", **hpa)
         self.horizon_s = horizon_s
         self.forecaster = Holt(alpha, beta)

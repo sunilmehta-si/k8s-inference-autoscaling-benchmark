@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+No committed result changes: every dataset regenerates as it was, and the committed cluster comparisons keep the
+summaries their runs recorded.
+
+### Fixed
+- `iab verdict` judged a metric with no better direction (peak pods, scaling events) as if higher were better, and a
+  misspelt metric was a traceback. Only goodput, the TTFT percentiles, unhealthy seconds and replica-seconds have a
+  verdict now.
+- `iab verdict D D` read one dispatch as two and printed the claim the methodology keeps for two separate dispatches.
+  The same dispatch given twice is refused.
+- The comparison modelled a `predict-` run one pod startup ahead even when the run's forecaster had another horizon
+  (`HORIZON_S`); it now uses the horizon the run recorded.
+- The forecasting controller's loop ended for good on a Prometheus answer cut short or of the wrong shape, or on any
+  other unexpected error, while `/healthz` still answered and the HPA read the last forecast. Such a look is now counted
+  in `iab_forecast_failures_total` and the loop goes on. A NaN or infinite `--period` (a busy loop) or `--horizon` (a
+  forecast of 0 all run) is refused.
+- A spec or a workload with NaN or Infinity in a number ran without a word: `sync=nan` made no decision all run,
+  `lag=nan` acted on the first sample all run, and a NaN rate in a schedule never let the trace end. Both refuse them.
+- HPA behavior the API server refuses (a window outside 0 to 3600 s, a negative tolerance, a negative scale-up limit) is
+  refused by the model too; negative limits turned a scale-up into a scale-down.
+- The load client counted a request as answered when the server reported an error as a stream event after some
+  content (vLLM does), or sent an event that is not a chunk (the request's thread died mid-result).
+- A cluster run's peak pods and longest queue were taken over every sample, before the start and after the end
+  included; they are now taken over the workload, as its cost and scaling events are.
+
 ## [0.9.0] - 2026-12-19
 
 The predictive policy on the real controller. A forecasting controller runs beside the HPA on the kind cluster and

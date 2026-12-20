@@ -1245,5 +1245,8 @@ class ReleaseNineTests(unittest.TestCase):
         release = changelog[changelog.index("## [0.9.0]"):changelog.index("## [0.8.1]")]
         self.assertIn("(91.9% against 89.5%, then 93.2% against 90.6%)", release)
         self.assertIn("on every seed of two dispatches of the 300 s ramp", release)
+        # Changes since 0.9.0 are listed as unreleased, and say they change no committed result: the reproduce job and
+        # the tests above hold every dataset to the code.
         unreleased = changelog[changelog.index("## [Unreleased]"):changelog.index("## [0.9.0]")]
-        self.assertEqual(unreleased.strip(), "## [Unreleased]")
+        if unreleased.strip() != "## [Unreleased]":
+            self.assertIn("No committed result changes", unreleased)

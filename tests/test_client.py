@@ -67,6 +67,23 @@ class RunTests(unittest.TestCase):
             self.assertEqual(len(server.requests), 40)
         self.assertTrue(all(r.ok for r in results))
 
+    def test_an_error_event_in_the_stream_is_a_failure(self):
+        # Some content arrived, then the server failed: the status was already 200, so vLLM reports it as an event.
+        error = b'data: {"error": {"message": "engine died", "type": "InternalServerError", "code": 500}}\n\ndata: [DONE]\n\n'
+        with FakeModelServer(tail=error) as server:
+            [result] = client.run(server.url, "m", trace((0.0, 5, 3)), lead_s=0.0)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.output_chunks, 3)
+        self.assertIn("the stream reported an error: engine died", result.error)
+
+    def test_an_event_that_is_not_a_chunk_is_a_failure_not_a_half_finished_result(self):
+        for event in (b"data: [1]\n\n", b'data: "x"\n\n', b'data: {"choices": ["x"]}\n\n', b'data: {"choices": 3}\n\n'):
+            with self.subTest(event=event), FakeModelServer(tail=event) as server:
+                [result] = client.run(server.url, "m", trace((0.0, 5, 2)), lead_s=0.0)
+                self.assertFalse(result.ok)
+                self.assertIn("not a chat completion chunk", result.error)
+                self.assertIsNotNone(result.e2e_s)
+
     def test_a_non_http_endpoint_is_refused(self):
         with self.assertRaises(ValueError):
             client.run("https://example.com", "m", trace((0.0, 5, 1)))
