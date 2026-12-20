@@ -165,6 +165,19 @@ class BuildRunTests(unittest.TestCase):
         self.assertEqual(run.events, [(15.0, 4), (50.0, -2)])
         self.assertEqual(run.peak_replicas, 6)
 
+    def test_the_peak_and_the_queue_are_over_the_workload_like_the_cost(self):
+        # An earlier run's pods still terminating before the start, and pods the HPA adds while the last requests drain
+        # after the end, are outside the span the simulation scales in.
+        run = self.build([ok(i, 0.1) for i in range(3)],
+                         [sample(990, 2, terminating=9, waiting=40), sample(995, 3, waiting=5), sample(1030, 4, waiting=7),
+                          sample(1059, 5), sample(1075, 12, waiting=60)])
+        self.assertEqual((run.peak_replicas, run.max_queue), (5, 7))
+        self.assertAlmostEqual(run.replica_seconds, 3 * 30 + 4 * 29 + 5 * 1)
+
+    def test_the_count_in_force_at_the_start_counts(self):
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(995, 6, waiting=9), sample(1030, 2), sample(1060, 2)])
+        self.assertEqual((run.peak_replicas, run.max_queue), (6, 9))
+
     def test_the_queue_comes_from_the_waiting_samples(self):
         run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 2, waiting=10), sample(1020, 2, waiting=250), sample(1040, 2, waiting=3)])
         self.assertEqual(run.max_queue, 250)

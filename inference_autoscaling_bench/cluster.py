@@ -155,19 +155,27 @@ def build_run(policy: str, workload: Workload, trace: list[Request], results: li
     """The cluster's run in the simulation's own terms, so one metrics function summarises both.
 
     Requests that got no answer count as having waited FAILED_LATENCY_S, so they miss the objective and stay in the
-    totals. Pod-seconds are integrated from the samples over the workload's own duration, as the simulation's cost is.
-    The simulation's per-request wait is not measured on a cluster; it is filled with the time to first token."""
+    totals. Pod-seconds are integrated from the samples over the workload's own duration, as the simulation's cost is, and
+    the peak pods and the longest queue are taken over the same span: the counts sampled within it, and the count in
+    force when it began. The simulation's autoscaler makes no decision after the workload ends, so pods the cluster
+    adds while it drains the last requests, or pods of an earlier run still terminating before it starts, are not part
+    of the comparison. The simulation's per-request wait is not measured on a cluster; it is filled with the time to
+    first token."""
     _check_results_match(trace, results)
     ttft = [r.ttft_s if r.ok else FAILED_LATENCY_S for r in results]
     latency = [r.e2e_s if r.ok and r.e2e_s is not None else FAILED_LATENCY_S for r in results]
     ordered = sorted(samples, key=lambda s: s.t)
     timeline, events, replica_seconds, peak, max_queue = [], [], 0.0, 0, 0
     previous = None
+    at_start = None   # the latest sample before the workload starts: its counts hold into it
     for sample in ordered:
         t = sample.t - start_epoch
         existing = sample.ready + sample.pending + sample.terminating
-        peak = max(peak, existing)
-        max_queue = max(max_queue, int(sample.waiting or 0))
+        if t < 0:
+            at_start = (existing, int(sample.waiting or 0))
+        elif t <= workload.duration_s:
+            peak = max(peak, existing)
+            max_queue = max(max_queue, int(sample.waiting or 0))
         if t >= 0:
             timeline.append((round(t, 1), sample.ready, sample.pending, int(sample.running or 0), int(sample.waiting or 0)))
         if previous is not None:
@@ -179,6 +187,8 @@ def build_run(policy: str, workload: Workload, trace: list[Request], results: li
         previous = (t, existing, sample.desired)
     if previous is not None and previous[0] < workload.duration_s:
         replica_seconds += (workload.duration_s - max(previous[0], 0.0)) * previous[1]
+    if at_start is not None:
+        peak, max_queue = max(peak, at_start[0]), max(max_queue, at_start[1])
     return Run(policy, workload.name, workload.duration_s, [r.arrival for r in trace], list(ttft), ttft, latency, timeline,
                events, replica_seconds, peak, max_queue)
 
