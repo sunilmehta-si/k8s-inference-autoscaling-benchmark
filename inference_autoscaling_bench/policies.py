@@ -104,6 +104,18 @@ class Hpa(Policy):
         self.target = default_target if target is None else target
         if self.target <= 0:
             raise ValueError("the target must be positive")
+        # What the API server refuses in an HPA's behavior (pkg/apis/autoscaling/validation): a stabilization window
+        # outside 0 to 3600 s, a negative tolerance, a scaling policy whose value is not above zero. Here a limit of 0
+        # stands for that policy left out, so only a negative one, or both at 0 (no scale-up at all), is refused. A
+        # negative pod limit would turn a scale-up into a scale-down.
+        for what, window in (("scale-down window", down_window_s), ("scale-up window", up_window_s)):
+            if not 0 <= window <= 3600:
+                raise ValueError(f"the {what} must be between 0 and 3600 s, not {window:g}")
+        if tolerance < 0:
+            raise ValueError(f"the tolerance cannot be negative, not {tolerance:g}")
+        if up_pods < 0 or up_percent < 0 or up_pods == up_percent == 0:
+            raise ValueError(f"the scale-up limit needs pods or percent above zero and neither negative, not {up_pods:g} "
+                             f"pods and {up_percent:g}%")
         self.down_window_s, self.up_window_s = down_window_s, up_window_s
         self.tolerance, self.up_pods, self.up_percent = tolerance, up_pods, up_percent
         self.external = external
