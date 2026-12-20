@@ -122,6 +122,29 @@ class QueryTests(unittest.TestCase):
             query("http://p:9090", "up", fetch=lambda url: b"<html>")
 
 
+    def test_an_answer_of_the_wrong_shape_is_a_runtime_error_not_a_crash(self):
+        # The controller's loop skips a look on RuntimeError and nothing else: anything else ended the loop for good,
+        # and the HPA kept reading the last forecast published.
+        import http.client
+        import json
+        from inference_autoscaling_bench.forecaster import query
+
+        def cut_short(url):
+            raise http.client.IncompleteRead(b'{"status":')
+
+        shapes = [b"[]", b"null", json.dumps({"status": "success", "data": None}).encode(),
+                  json.dumps({"status": "success", "data": {"resultType": "vector", "result": None}}).encode(),
+                  json.dumps({"status": "success", "data": {"resultType": "vector", "result": [{"metric": {}}]}}).encode(),
+                  json.dumps({"status": "success", "data": {"resultType": "vector",
+                                                            "result": [{"metric": {}, "value": [1, "x"]}]}}).encode(),
+                  json.dumps({"status": "success", "data": {"resultType": "vector", "result": ["sim-a"]}}).encode()]
+        for answer in shapes:
+            with self.subTest(answer=answer), self.assertRaises(RuntimeError):
+                query("http://p:9090", "up", fetch=lambda url, answer=answer: answer)
+        with self.assertRaisesRegex(RuntimeError, "did not answer"):
+            query("http://p:9090", "up", fetch=cut_short)
+
+
 class FakePrometheus:
     """Answers the controller's queries from a table of query -> series."""
 

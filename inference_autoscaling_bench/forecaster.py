@@ -13,6 +13,7 @@ own; a pod that is gone is left out, since what it finished after the last look 
 """
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import sys
@@ -99,14 +100,20 @@ def query(prometheus: str, promql: str, by: str = "pod", fetch: Fetch = http_get
     url = f"{prometheus.rstrip('/')}/api/v1/query?{urllib.parse.urlencode({'query': promql})}"
     try:
         body = json.loads(fetch(url))
-    except (OSError, ValueError) as err:
+    # A response cut short raises http.client.IncompleteRead, which is not an OSError: it would end the controller's loop.
+    except (OSError, ValueError, http.client.HTTPException) as err:
         raise RuntimeError(f"Prometheus did not answer {promql!r}: {err}") from None
-    if body.get("status") != "success" or body.get("data", {}).get("resultType") != "vector":
+    data = body.get("data") if isinstance(body, dict) else None
+    if (not isinstance(data, dict) or body.get("status") != "success" or data.get("resultType") != "vector"
+            or not isinstance(data.get("result"), list)):
         raise RuntimeError(f"Prometheus did not return a vector for {promql!r}: {str(body)[:200]}")
     values = {}
-    for series in body["data"]["result"]:
-        key = series.get("metric", {}).get(by, "")
-        value = float(series["value"][1])
+    for series in data["result"]:
+        try:
+            key = (series.get("metric") or {}).get(by, "")
+            value = float(series["value"][1])
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+            raise RuntimeError(f"Prometheus returned a series without a value for {promql!r}: {str(series)[:200]}") from None
         if math.isfinite(value):   # Prometheus writes NaN for 0/0 and Inf for x/0; neither is a count
             values[key] = value
     return values
