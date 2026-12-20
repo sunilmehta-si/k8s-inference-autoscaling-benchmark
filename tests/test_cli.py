@@ -234,6 +234,13 @@ class VerdictCommandTests(unittest.TestCase):
         self.assertNotIn("ttft_p95_ms", out)
 
 
+    def test_a_metric_without_a_direction_is_refused_not_judged(self):
+        d = str(ROOT / "results/predictive-cluster/ramp-300/dispatch-1")
+        code, _, err = run_cli("verdict", d, "--metric", "peak_replicas")
+        self.assertEqual(code, 1)
+        self.assertIn("'peak_replicas' has no better direction to judge", err)
+
+
 class ClusterDocResultsTests(unittest.TestCase):
     def test_the_cluster_docs_quote_the_dispatches_and_the_verdict_command_runs(self):
         docs = " ".join((ROOT / "docs" / "cluster.md").read_text().split())

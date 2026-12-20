@@ -418,6 +418,14 @@ class VerdictTests(unittest.TestCase):
                                 "ttft_p95_ms")
         self.assertEqual(found["verdict"], "better on every seed of every dispatch")
 
+    def test_a_metric_with_no_better_direction_has_no_verdict(self):
+        # More pods at the peak is not "better"; it used to be judged as if higher were better, and a misspelt metric
+        # fell through to a KeyError.
+        for key in ("peak_replicas", "scale_ups", "goodptu"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "no better direction"):
+                compare.verdict([self.dispatch([(2, 3)], key), self.dispatch([(2, 4)], key)], "predict-concurrency",
+                                "hpa-concurrency", key)
+
     def test_a_dispatch_without_the_pair_is_an_error(self):
         with self.assertRaises(ValueError):
             compare.verdict([{"rows": []}], "predict-concurrency", "hpa-concurrency")

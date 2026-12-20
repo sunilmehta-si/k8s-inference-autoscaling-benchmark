@@ -195,8 +195,11 @@ def forecaster_section(doc: dict) -> list[str]:
 def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodput") -> dict:
     """The methodology's rule for a claim on the cluster, over several dispatches of the same seeds: the challenger is
     better (or worse) only when it is so on every seed of every dispatch; anything else is not separable from the
-    run-to-run spread. Returns the verdict with the count of seeds each way, per dispatch."""
-    direction = BETTER.get(key, 1)
+    run-to-run spread. Returns the verdict with the count of seeds each way, per dispatch. Only a metric with a better
+    direction has a verdict: more pods or more scaling events is neither better nor worse."""
+    if key not in BETTER:
+        raise ValueError(f"{key!r} has no better direction to judge; choose from {', '.join(BETTER)}")
+    direction = BETTER[key]
     per_dispatch = []
     for doc in docs:
         theirs = {r["seed"]: r["cluster"][key] for r in doc["rows"] if r["policy"] == challenger}
