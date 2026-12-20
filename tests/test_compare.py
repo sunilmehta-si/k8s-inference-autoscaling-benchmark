@@ -414,9 +414,15 @@ class VerdictTests(unittest.TestCase):
                          "one dispatch: no claim")
 
     def test_lower_is_better_for_the_tail(self):
-        found = compare.verdict([self.dispatch([(4000, 3000)], "ttft_p95_ms")] * 2, "predict-concurrency", "hpa-concurrency",
-                                "ttft_p95_ms")
+        found = compare.verdict([self.dispatch([(4000, 3000)], "ttft_p95_ms"), self.dispatch([(4100, 3500)], "ttft_p95_ms")],
+                                "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")
         self.assertEqual(found["verdict"], "better on every seed of every dispatch")
+
+    def test_the_same_dispatch_twice_is_not_two(self):
+        one = self.dispatch([(0.89, 0.91), (0.90, 0.92)])
+        copy = json.loads(json.dumps(one))
+        with self.assertRaisesRegex(ValueError, "the same dispatch is given twice"):
+            compare.verdict([one, copy], "predict-concurrency", "hpa-concurrency")
 
     def test_a_metric_with_no_better_direction_has_no_verdict(self):
         # More pods at the peak is not "better"; it used to be judged as if higher were better, and a misspelt metric
