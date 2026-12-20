@@ -62,6 +62,13 @@ def from_dict(data: dict) -> Workload:
     if missing:
         raise ValueError(f"a workload needs {', '.join(missing)}")
     schedule = tuple((float(t), float(r)) for t, r in data["schedule"])
+    # JSON as Python reads it allows NaN and Infinity. A NaN rate passes every check below (every comparison with it is
+    # false) and then never lets the trace end: generate() drew arrivals forever.
+    numbers = [x for point in schedule for x in point] + [float(data["duration_s"]), float(data["slo_ttft_s"])]
+    numbers += [float(size[key]) for size in (data["prompt_tokens"], data["output_tokens"]) for key in ("median", "sigma")
+                if isinstance(size, dict) and key in size]
+    if not all(math.isfinite(x) for x in numbers):
+        raise ValueError("a workload's numbers must be finite: no NaN or Infinity")
     if len(schedule) < 2:
         raise ValueError("a schedule needs at least two points")
     times = [t for t, _ in schedule]
