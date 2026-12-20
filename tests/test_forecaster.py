@@ -373,6 +373,39 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(len(ticks), 3)
 
 
+    def test_the_loop_outlives_a_tick_that_fails_unexpectedly(self):
+        import io
+        import json
+        import threading
+        from inference_autoscaling_bench.forecaster import Controller, Forecaster
+        prometheus = FakePrometheus(cluster_answers({"a": 0}, {"a": 0}, concurrency=(1,)))
+        calls = []
+
+        def flaky(url):
+            calls.append(url)
+            if len(calls) == 1:
+                raise LookupError("a bug in a look")
+            return prometheus(url)
+
+        log = io.StringIO()
+        controller = Controller("http://p:9090", Forecaster(), period_s=0.01, fetch=flaky, log=log)
+        original = controller.tick
+
+        def tick():
+            step = original()
+            if controller.looks >= 2:
+                controller.stop()
+            return step
+
+        controller.tick = tick
+        thread = threading.Thread(target=controller.run)
+        thread.start()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual((controller.failures, controller.looks), (1, 2))
+        self.assertIn("LookupError: a bug in a look", json.loads(log.getvalue().splitlines()[0])["error"])
+
+
 class ServeTests(unittest.TestCase):
     def test_metrics_and_healthz_over_http(self):
         import io

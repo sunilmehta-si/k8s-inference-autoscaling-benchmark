@@ -242,10 +242,18 @@ class Controller:
             return exposition(self.latest, self.looks, self.failures)
 
     def run(self) -> None:
-        """Tick every period until stopped, on the period's own schedule rather than period after each tick."""
+        """Tick every period until stopped, on the period's own schedule rather than period after each tick. A tick that
+        fails in a way no look anticipated is counted and logged like a failed look: the loop must outlive it, or the
+        HPA reads the last published forecast for the rest of the run while /healthz still answers."""
         next_at = self.clock()
         while not self._stop.is_set():
-            self.tick()
+            try:
+                self.tick()
+            except Exception as err:   # noqa: BLE001 - whatever it was, the next look may succeed
+                with self.lock:
+                    self.failures += 1
+                print(json.dumps({"t": round(self.clock() - self.started, 3), "epoch": round(self.wall(), 3),
+                                  "error": f"{type(err).__name__}: {err}"[:300]}), file=self.log, flush=True)
             next_at += self.period_s
             self._stop.wait(max(0.0, next_at - self.clock()))
 
