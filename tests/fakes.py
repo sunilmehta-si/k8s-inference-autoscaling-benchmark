@@ -15,10 +15,13 @@ class RoomyServer(ThreadingHTTPServer):
 class FakeModelServer:
     """Answers every chat completion after `first_token_s`, streaming the requested number of chunks.
 
-    `status` makes it answer with that HTTP status and no stream. The bodies it received are kept in `requests`."""
+    `status` makes it answer with that HTTP status and no stream. `tail` is sent as it is after the content chunks, before
+    the usage chunk. The bodies it received are kept in `requests`."""
 
-    def __init__(self, first_token_s: float = 0.0, chunk_s: float = 0.0, status: int = 200, chunks: int | None = None):
+    def __init__(self, first_token_s: float = 0.0, chunk_s: float = 0.0, status: int = 200, chunks: int | None = None,
+                 tail: bytes = b""):
         self.first_token_s, self.chunk_s, self.status, self.chunks = first_token_s, chunk_s, status, chunks
+        self.tail = tail
         self.requests: list[dict] = []
         outer = self
 
@@ -44,6 +47,7 @@ class FakeModelServer:
                         time.sleep(outer.chunk_s)
                     self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": {"content": "x"}}]}).encode() + b"\n\n")
                     self.wfile.flush()
+                self.wfile.write(outer.tail)
                 usage = {"choices": [], "usage": {"prompt_tokens": len(payload["messages"][0]["content"].split()),
                                                   "completion_tokens": count}}
                 self.wfile.write(b"data: " + json.dumps(usage).encode() + b"\n\ndata: [DONE]\n\n")
