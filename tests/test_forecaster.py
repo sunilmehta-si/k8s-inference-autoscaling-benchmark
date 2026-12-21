@@ -385,6 +385,40 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual(len(ticks), 3)
 
+    def test_a_look_longer_than_a_period_skips_the_slots_it_overran(self):
+        # A look that takes 40 s of a 15 s period (five slow queries to Prometheus at their timeout) left the loop two
+        # slots behind, and it caught up by looking back to back: three looks within 5 s, Holt's trend divided by the
+        # sliver of time between them. It now waits for the next slot that is still ahead.
+        import io
+        from inference_autoscaling_bench.forecaster import Controller, Forecaster
+        clock = Clock()
+        at = []
+
+        class Slow(Controller):
+            def tick(self):
+                at.append(clock.t)
+                if len(at) == 1:
+                    clock.t += 40
+                if len(at) == 4:
+                    self.stop()
+
+        class Waiting:
+            stopped = False
+
+            def is_set(self):
+                return self.stopped
+
+            def set(self):
+                self.stopped = True
+
+            def wait(self, seconds):
+                clock.t += seconds
+
+        controller = Slow("http://p:9090", Forecaster(), period_s=15, clock=clock, log=io.StringIO())
+        controller._stop = Waiting()
+        controller.run()
+        self.assertEqual(at, [1000.0, 1045.0, 1060.0, 1075.0])
+
 
     def test_the_loop_outlives_a_tick_that_fails_unexpectedly(self):
         import io

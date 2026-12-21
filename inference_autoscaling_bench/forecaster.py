@@ -244,8 +244,8 @@ class Controller:
             return exposition(self.latest, self.looks, self.failures)
 
     def run(self) -> None:
-        """Tick every period until stopped, on the period's own schedule rather than period after each tick. A tick that
-        fails in a way no look anticipated is counted and logged like a failed look: the loop must outlive it, or the
+        """Tick every period until stopped, on the period's own schedule rather than period after each tick; a tick that
+        overruns its slot skips the slots it overran. A tick that fails in a way no look anticipated is counted and logged like a failed look: the loop must outlive it, or the
         HPA reads the last published forecast for the rest of the run while /healthz still answers."""
         next_at = self.clock()
         while not self._stop.is_set():
@@ -257,7 +257,12 @@ class Controller:
                 print(json.dumps({"t": round(self.clock() - self.started, 3), "epoch": round(self.wall(), 3),
                                   "error": f"{type(err).__name__}: {err}"[:300]}), file=self.log, flush=True)
             next_at += self.period_s
-            self._stop.wait(max(0.0, next_at - self.clock()))
+            now = self.clock()
+            if next_at < now:
+                # A look took longer than a period: wait for the next slot still ahead rather than look back to back
+                # until caught up, which would divide Holt's trend by the sliver of time between those looks.
+                next_at += (math.floor((now - next_at) / self.period_s) + 1) * self.period_s
+            self._stop.wait(max(0.0, next_at - now))
 
     def stop(self) -> None:
         self._stop.set()
