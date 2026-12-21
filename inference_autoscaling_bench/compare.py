@@ -230,8 +230,19 @@ def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodpu
 
 
 def load_cluster_runs(directory: str | Path) -> list[dict]:
-    runs = [json.loads(p.read_text()) for p in sorted(Path(directory).glob("**/*.json"))]
-    runs = [r for r in runs if r.get("summary", {}).get("source") == "cluster"]
+    found: dict[tuple, Path] = {}
+    runs = []
+    for path in sorted(Path(directory).glob("**/*.json")):
+        run = json.loads(path.read_text())
+        if not isinstance(run, dict) or not isinstance(run.get("summary"), dict) or run["summary"].get("source") != "cluster":
+            continue
+        # Two dispatches downloaded into one directory give each seed twice: the medians would be over both, and a
+        # policy run on 3 seeds would read as 6.
+        key = (run["summary"].get("policy"), run["summary"].get("seed"))
+        if key in found:
+            raise ValueError(f"{key[0]} seed {key[1]} is in both {found[key]} and {path}: compare one dispatch at a time")
+        found[key] = path
+        runs.append(run)
     if not runs:
         raise ValueError(f"no cluster runs in {directory}")
     return runs

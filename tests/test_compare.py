@@ -108,6 +108,21 @@ class LoadTests(unittest.TestCase):
             (Path(tmp) / "other.json").write_text(json.dumps({"summary": {"source": "simulation"}}))
             self.assertEqual(len(compare.load_cluster_runs(tmp)), 1)
 
+    def test_the_same_policy_and_seed_twice_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for dispatch in ("1", "2"):
+                (Path(tmp) / dispatch).mkdir()
+                (Path(tmp) / dispatch / "run.json").write_text(json.dumps(cluster_run()))
+            with self.assertRaisesRegex(ValueError, "hpa-concurrency seed 1 is in both"):
+                compare.load_cluster_runs(tmp)
+
+    def test_json_that_is_not_a_run_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.json").write_text(json.dumps(cluster_run()))
+            (Path(tmp) / "list.json").write_text("[1, 2]")
+            (Path(tmp) / "odd.json").write_text(json.dumps({"summary": "x"}))
+            self.assertEqual(len(compare.load_cluster_runs(tmp)), 1)
+
     def test_an_empty_directory_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "no cluster runs"):
             compare.load_cluster_runs(tmp)
