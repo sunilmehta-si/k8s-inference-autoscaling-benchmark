@@ -88,10 +88,11 @@ def _send(host: str, port: int, base: str, request: Request, model: str, start: 
             if data == b"[DONE]":
                 break
             chunk = json.loads(data)
-            # Anything but an object, or choices that are not objects, would raise inside this thread and leave the
+            # Anything but an object, or choices or deltas that are not objects, would raise inside this thread and leave the
             # result as it stood: status 200, a first token and no error, counted as answered.
             if not isinstance(chunk, dict) or not isinstance(chunk.get("choices") or [], list) or not all(
-                    isinstance(choice, dict) for choice in chunk.get("choices") or []):
+                    isinstance(choice, dict) and isinstance(choice.get("delta") or {}, dict)
+                    for choice in chunk.get("choices") or []):
                 raise ValueError(f"a stream event that is not a chat completion chunk: {data[:100]!r}")
             if chunk.get("error"):
                 # A server that fails after the stream has begun cannot change the status; vLLM sends the error as an
