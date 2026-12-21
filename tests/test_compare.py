@@ -84,6 +84,16 @@ class BuildTests(unittest.TestCase):
         self.assertRegex(line, r"\| -\d+\.\d points \|$")
 
 
+    def test_a_difference_that_rounds_to_nothing_has_no_sign(self):
+        count = lambda v: f"{v:,.0f}"
+        self.assertEqual(compare._diff([0.5], [0.5004], "goodput", None), "0.0 points")
+        self.assertEqual(compare._diff([0.5004], [0.5], "goodput", None), "0.0 points")
+        self.assertEqual(compare._diff([1000.2], [1000.6], "ttft_p95_ms", count), "0")
+        self.assertEqual(compare._diff([0.5006], [0.5], "goodput", None), "+0.1 points")
+        self.assertEqual(compare._diff([998.0], [1000.0], "ttft_p95_ms", count), "-2")
+        self.assertEqual(compare._diff([12001.0], [10000.0], "ttft_p95_ms", count), "+2,001")
+
+
 class LoadTests(unittest.TestCase):
     def test_only_cluster_runs_are_loaded(self):
         with tempfile.TemporaryDirectory() as tmp:

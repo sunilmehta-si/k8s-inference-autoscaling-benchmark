@@ -296,7 +296,11 @@ def _cell(values: list[float], fmt) -> str:
 
 def _diff(cluster: list[float], model: list[float], key: str, fmt) -> str:
     diff = statistics.median(cluster) - statistics.median(model)
-    return ("+" if diff > 0 else "") + (fmt(diff) if key != "goodput" else f"{diff * 100:.1f} points")
+    text = fmt(diff) if key != "goodput" else f"{diff * 100:.1f} points"
+    # A difference that rounds to nothing is written as nothing, not "-0" or "+0.0 points": the sign is the rounded one.
+    if not any(c in "123456789" for c in text):
+        return text.lstrip("-")
+    return ("+" if diff > 0 else "") + text
 
 
 def markdown(doc: dict, workloads: str = "../../workloads") -> str:
