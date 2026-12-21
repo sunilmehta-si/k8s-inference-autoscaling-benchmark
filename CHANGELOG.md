@@ -3,9 +3,28 @@
 ## [Unreleased]
 
 No committed result changes: every dataset regenerates as it was, and the committed cluster comparisons keep the
-summaries their runs recorded.
+summaries their runs recorded. Eight charts are drawn again with every policy in the legend, and one comparison's
+README writes a cost difference that rounds to nothing as 0, not +0.
+
+### Added
+- `starting=running` in a spec: a pod still starting is running but not Ready, as the simulated pods on the cluster
+  are, and the HPA averages it in once Prometheus has a sample of it, as its `groupPods` does for a Pods metric
+  (readiness is checked for CPU only). A running pod with no sample yet, Ready or not, is missing: counted at the
+  target on a scale-down and at nothing on a scale-up. Pending, the model's assumption so far, stays the default;
+  docs/cluster.md gives what the option moves on burst's eight seeds.
 
 ### Fixed
+- `iab compare` simulated every cluster run on the workload it was given, whatever the run had replayed, and took
+  medians over both dispatches when two were downloaded into one directory. Both are refused.
+- A difference in `iab compare`'s report that rounds to nothing printed as `-0`, `+0` or `-0.0 points`.
+- `iab cluster-run` checked only `predict-` specs: `hpa-queue:target=3` ran the manifest's target under a label that
+  said 3. Anything with options, a label or a signal the cluster does not publish is refused.
+- The chart's legend stopped at the right edge, leaving one or two policies of eight committed charts without a name.
+  It wraps now, and labels are escaped.
+- The load client counted a request as answered when a chunk's delta was not an object (its thread died mid-result).
+- The forecasting controller looked back to back after a look that took longer than its period, dividing Holt's trend
+  by the milliseconds between those looks, and counted a pod one look had missed (a failed scrape marks its series
+  stale) as new when it came back, with every request it had ever had.
 - `iab verdict` judged a metric with no better direction (peak pods, scaling events) as if higher were better, and a
   misspelt metric was a traceback. Only goodput, the TTFT percentiles, unhealthy seconds and replica-seconds have a
   verdict now.
