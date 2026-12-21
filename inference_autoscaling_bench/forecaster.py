@@ -9,7 +9,8 @@ bounds, windows and scale-up limit, which is the model's `max(reactive, predicte
 A vLLM server has no counter of requests that arrived, so the rate is counted from the two series it has: requests it
 finished (`vllm:request_success_total`) and requests in the system (running plus waiting). Between two looks at a pod,
 arrivals = finished since + in the system now - in the system then. A pod seen for the first time brings all of its
-own; a pod that is gone is left out, since what it finished after the last look is not known.
+own; a pod that is gone is left out, since what it finished after the last look is not known, and a pod a look missed
+picks up from its last count when it is back.
 """
 from __future__ import annotations
 
@@ -61,7 +62,9 @@ class Arrivals:
                 arrived += now.finished + now.in_system
             else:
                 arrived += (now.finished - before.finished) + (now.in_system - before.in_system)
-        self.previous = dict(pods)
+        # A pod left out of this look keeps its last count: a failed scrape marks its series stale, so one look can miss
+        # a live pod, and when it is back it is not new.
+        self.previous.update(pods)
         if first:
             # Requests that arrived before the controller started are not this look's arrivals.
             return 0.0

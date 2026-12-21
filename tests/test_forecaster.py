@@ -29,6 +29,14 @@ class ArrivalsTests(unittest.TestCase):
         # b's six requests in the system are not counted as leaving: what b finished after the last look is not known
         self.assertEqual(arrivals.observe({"a": PodCount(14, 1)}), 4.0)
 
+    def test_a_pod_missing_from_one_look_is_not_new_when_it_comes_back(self):
+        # A scrape that fails marks a pod's series stale, so one instant query can leave a live pod out. When it was back
+        # it counted as new and brought every request it had ever had: 105 arrivals in a look where 5 arrived.
+        arrivals = Arrivals()
+        arrivals.observe({"a": PodCount(10, 1), "b": PodCount(100, 2)})
+        self.assertEqual(arrivals.observe({"a": PodCount(12, 1)}), 2.0)
+        self.assertEqual(arrivals.observe({"a": PodCount(12, 1), "b": PodCount(105, 2)}), 5.0)
+
     def test_a_counter_that_resets_counts_from_zero(self):
         arrivals = Arrivals()
         arrivals.observe({"a": PodCount(500, 3)})
