@@ -97,6 +97,13 @@ class CommandTests(unittest.TestCase):
         for key in ("horizon", "alpha", "beta", "floor"):
             self.assertIn(key, out)
 
+    def test_policies_lists_every_option_a_spec_takes(self):
+        from inference_autoscaling_bench import spec
+        code, out, _ = run_cli("policies")
+        listed = set(re.findall(r"\b[a-z_]+\b", out.split("Keys:", 1)[1]))
+        for key in [*spec.HPA_KEYS, *spec.PREDICT_KEYS, "floor", "startup", "min", "sync", "route", "lag", "scrape", "starting"]:
+            self.assertIn(key, listed)
+
     def test_policies_lists_every_signal_with_its_default_target(self):
         code, out, _ = run_cli("policies")
         self.assertEqual(code, 0)

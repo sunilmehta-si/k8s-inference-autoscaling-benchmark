@@ -264,3 +264,24 @@ class ScrapeOptionTests(unittest.TestCase):
         w = workload.load(Path(__file__).resolve().parent.parent / "workloads/burst.json")
         rows, _ = experiment.run_matrix(w, [spec.parse("a=hpa-concurrency:route=pod"), spec.parse("b=hpa-concurrency:route=pod,scrape=15")], [1])
         self.assertNotEqual(rows[0]["ttft_p95_ms"], rows[1]["ttft_p95_ms"])
+
+
+class StartingOptionTests(unittest.TestCase):
+    def test_starting_is_parsed_for_any_policy(self):
+        self.assertTrue(spec.parse("hpa-queue:starting=running").starting_running)
+        self.assertTrue(spec.parse("static-4:starting=running").starting_running)
+        self.assertTrue(spec.parse("predict-queue:starting=running").starting_running)
+        self.assertFalse(spec.parse("hpa-queue:starting=pending").starting_running)
+
+    def test_pending_is_the_default(self):
+        self.assertFalse(spec.parse("hpa-queue").starting_running)
+
+    def test_any_other_value_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "pending or running"):
+            spec.parse("hpa-queue:starting=ready")
+
+    def test_the_matrix_passes_it_to_the_simulation(self):
+        w = workload.load(Path(__file__).resolve().parent.parent / "workloads/burst.json")
+        rows, _ = experiment.run_matrix(w, [spec.parse("a=hpa-utilization:route=pod,scrape=15"),
+                                            spec.parse("b=hpa-utilization:route=pod,scrape=15,starting=running")], [4])
+        self.assertNotEqual(rows[0]["goodput"], rows[1]["goodput"])

@@ -1250,3 +1250,31 @@ class ReleaseNineTests(unittest.TestCase):
         unreleased = changelog[changelog.index("## [Unreleased]"):changelog.index("## [0.9.0]")]
         if unreleased.strip() != "## [Unreleased]":
             self.assertIn("No committed result changes", unreleased)
+
+
+class StartingRunningClaimTests(unittest.TestCase):
+    """docs/cluster.md: what counting starting pods as the cluster's HPA does moves, on burst's eight seeds."""
+
+    def test_the_docs_numbers_are_the_models(self):
+        from inference_autoscaling_bench import experiment
+        w = workload.load(ROOT / "workloads/burst.json")
+        moved = {}
+        for signal in ("concurrency", "queue", "utilization"):
+            rows, _ = experiment.run_matrix(w, [spec.parse(f"a=hpa-{signal}:route=pod,scrape=15"),
+                                                spec.parse(f"b=hpa-{signal}:route=pod,scrape=15,starting=running")],
+                                            range(1, 9))
+            before = {r["seed"]: r for r in rows if r["policy"] == "a"}
+            after = {r["seed"]: r for r in rows if r["policy"] == "b"}
+            if signal == "concurrency":   # not one decision differs, so neither does anything else
+                self.assertTrue(all(after[seed] == {**before[seed], "policy": "b"} for seed in before))
+            moved[signal] = {seed: round(100 * (after[seed]["goodput"] - before[seed]["goodput"]), 1)
+                             for seed in before if after[seed]["goodput"] != before[seed]["goodput"]}
+        self.assertEqual(moved["concurrency"], {})
+        self.assertEqual(len(moved["queue"]), 3)
+        self.assertLessEqual(max(abs(v) for v in moved["queue"].values()), 1.2)
+        self.assertEqual(moved["utilization"][4], 7.3)
+        self.assertEqual(len(moved["utilization"]), 3)
+        self.assertTrue(all(abs(v) < 1 for seed, v in moved["utilization"].items() if seed != 4))
+        doc = re.sub(r"\s+", " ", (ROOT / "docs/cluster.md").read_text())
+        self.assertIn("changes no decision of `hpa-concurrency`, moves `hpa-queue`'s goodput on three seeds by at most 1.2 "
+                      "points, and moves `hpa-utilization`'s on three, by 7.3 points on one (seed 4)", doc)

@@ -31,6 +31,11 @@ HorizontalPodAutoscaler's algorithm for a per-pod metric, step by step (see `inf
 1. ratio = (metric summed over the ready pods / ready pods) / target. Within 10% of 1, change nothing.
 2. If the ratio is above 1 and some pods are still starting, recompute it counting those pods as using none of the
    metric. If that lands within 10% of 1 or on the other side of 1, change nothing; otherwise it sets the count.
+   This is what the controller does with pods in phase Pending. A pod that is running but not yet Ready and has a
+   sample of the metric is averaged in from step 1, because the controller checks readiness for CPU only
+   (`groupPods` in `pkg/controller/podautoscaler/replica_calculator.go`); one with no sample yet counts as using the
+   target on a scale-down and nothing on a scale-up. The model treats starting pods as Pending unless a spec says
+   `starting=running`.
 3. desired = ceil(ratio x pods counted), kept between the fewest and the most pods.
 4. Scaling down follows the highest recommendation of the last 300 s; scaling up follows the latest.
 5. Scaling up is limited to the larger of +4 pods and doubling per sync.

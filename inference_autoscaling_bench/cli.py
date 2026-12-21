@@ -34,7 +34,7 @@ def cmd_policies(args) -> int:
     for name in SIGNALS:
         where = "model and cluster" if name in forecaster.CLUSTER_SIGNALS else "model only"
         print(f"{'predict-' + name:<24}the HPA on {name}, scaling for the request rate forecast one pod startup ahead ({where})")
-    print("\nA spec is [label=]policy[:key=value,...]. Keys: target, down, up_window, tolerance, up_pods, up_percent, startup, min, sync, route, lag, scrape;"
+    print("\nA spec is [label=]policy[:key=value,...]. Keys: target, down, up_window, tolerance, up_pods, up_percent, startup, min, sync, route, lag, scrape, starting;"
           "\npredict- also takes horizon, alpha, beta, floor and hop.")
     return 0
 
@@ -60,7 +60,7 @@ def cmd_run(args) -> int:
     for spec in _specs(args.policy):
         own = bounds if spec.min_replicas is None else Bounds(spec.min_replicas, bounds.max_replicas)
         summary = summarize(simulate(trace, w, spec.make(), spec.replica, own, spec.sync_s, spec.pod_queues, args.seed,
-                                      spec.metrics_lag_s, spec.scrape_s), w)
+                                      spec.metrics_lag_s, spec.scrape_s, spec.starting_running), w)
         print(f"{spec.label}: " + ", ".join(f"{key} {fmt(summary[key])}" for key, _, fmt, _ in report.METRICS))
     return 0
 

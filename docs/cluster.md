@@ -49,10 +49,18 @@ Two things differ, and only two:
 
 - **The path.** No adapter: KEDA's metrics server asks KEDA's operator, which queries Prometheus when the autoscaler asks.
 - **The controller's arithmetic.** The HPA reads a pods metric, one value per pod, and averages it over the pods that
-  report; when pods are still starting it counts them as using nothing and holds if that brings the ratio under 1.
+  report; a pod still starting that has been scraped reports nothing, Ready or not, and one not scraped yet counts as
+  using nothing on a scale-up and the target on a scale-down.
   KEDA's autoscaler reads one external value, the sum, averages it over every pod the Deployment has, ready or not, and
   otherwise asks for the sum over the target. The simulation models both: `keda-SIGNAL` is `hpa-SIGNAL` with that
   arithmetic.
+
+The simulated pods on the cluster run at once and are scraped before they are Ready, so the HPA averages them in
+early. The model treats a pod still starting as Pending unless a spec says `starting=running`. On burst's eight seeds,
+with a queue per pod and the scraped pipeline (`route=pod,scrape=15`), `starting=running` changes no decision of
+`hpa-concurrency`, moves `hpa-queue`'s goodput on three seeds by at most 1.2 points, and moves `hpa-utilization`'s
+on three, by 7.3 points on one (seed 4) and under 1 point on the other two. The committed models of the cluster keep the
+Pending default, so they say what they said when they were committed.
 
 Before the cluster ran KEDA, [`results/keda/model`](../results/keda/model/README.md) put the prediction on record: with a
 queue per pod and the scraped pipeline, the two controllers make the same decisions on concurrency in all eight seeds,
