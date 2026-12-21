@@ -262,6 +262,12 @@ def models(run: dict, workload: Workload) -> dict[str, dict]:
 
 
 def build(title: str, workload: Workload, cluster_runs: list[dict]) -> dict:
+    # Each run records the workload it replayed. Set beside another workload's trace it is compared with a simulation of
+    # requests it never sent, and every number in the report says so without a word.
+    other = sorted({r["config"].get("workload") for r in cluster_runs} - {workload.name}, key=str)
+    if other:
+        raise ValueError(f"cluster runs of {', '.join(map(str, other))} cannot be compared on {workload.name}: "
+                         "give the workload they replayed")
     rows = []
     for run in sorted(cluster_runs, key=lambda r: (r["summary"]["policy"], r["summary"]["seed"])):
         summary = {k: v for k, v in run["summary"].items() if k not in ("policy", "seed", "source")}

@@ -94,6 +94,13 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(compare._diff([12001.0], [10000.0], "ttft_p95_ms", count), "+2,001")
 
 
+    def test_runs_of_another_workload_are_refused(self):
+        run = cluster_run()
+        run["config"]["workload"] = "ramp-300"
+        with self.assertRaisesRegex(ValueError, "cluster runs of ramp-300 cannot be compared on smoke"):
+            compare.build("T", SMOKE, [cluster_run(seed=2), run])
+
+
 class LoadTests(unittest.TestCase):
     def test_only_cluster_runs_are_loaded(self):
         with tempfile.TemporaryDirectory() as tmp:
