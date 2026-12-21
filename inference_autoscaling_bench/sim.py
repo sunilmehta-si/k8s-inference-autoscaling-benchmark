@@ -25,7 +25,8 @@ What is modelled, and where it is a simplification (docs/methodology.md says why
 * A pod still starting is in phase Pending by default, so the autoscaler averages the metric over ready pods only.
   With `starting_running=True` it is running but not Ready, as a simulated pod on the cluster is, and has a sample of
   its own (no load, since traffic reaches only ready pods): at once, or with `scrape_s` from the first rule evaluation
-  after its first scrape, before which it is missing. The HPA's arithmetic for each case is in `policies.Hpa`.
+  after its first scrape, before which it is missing, ready or not. The HPA's arithmetic for each case is in
+  `policies.Hpa`.
 """
 from __future__ import annotations
 
@@ -234,11 +235,14 @@ def simulate(trace: list[Request], workload: Workload, policy: Policy, replica: 
                 running, waiting, rate = recorded
             else:
                 _, running, waiting, rate = _as_of(seen, now - metrics_lag_s)
-            reporting = missing = 0
+            reporting = missing = ready_missing = 0
             if starting_running:
                 reporting = sum(p.recorded for p in pending) if scrape_s else len(pending)
                 missing = len(pending) - reporting
-            obs = Observation(now, len(ready), len(pending), running, waiting, replica.slots, rate, reporting, missing)
+                # A pod that became ready before a rule evaluation had its first sample is missing too.
+                ready_missing = sum(not p.recorded for p in ready) if scrape_s else 0
+            obs = Observation(now, len(ready), len(pending), running, waiting, replica.slots, rate, reporting, missing,
+                              ready_missing)
             desired = policy.decide(obs, bounds)
             if desired is None:
                 continue

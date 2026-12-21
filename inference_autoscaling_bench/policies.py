@@ -72,11 +72,14 @@ class Observation:
     arrival_rate: float  # requests per second over the trailing rate window
     reporting: int = 0  # of the pods still starting, those running with a sample of the metric (it reads nothing)
     missing: int = 0    # of the pods still starting, those running with no sample yet; the rest are in phase Pending
+    ready_missing: int = 0   # of the ready pods, those with no sample yet (a pod that started faster than it was scraped)
 
     def __post_init__(self):
         if self.reporting < 0 or self.missing < 0 or self.reporting + self.missing > self.pending:
             raise ValueError(f"of {self.pending} pods still starting, {self.reporting} reporting and {self.missing} missing "
                              "is not possible")
+        if not 0 <= self.ready_missing <= self.ready:
+            raise ValueError(f"of {self.ready} ready pods, {self.ready_missing} missing is not possible")
 
 
 class Policy:
@@ -155,20 +158,21 @@ class Hpa(Policy):
             return current if abs(ratio - 1) <= self.tolerance else math.ceil(total / self.target)
         # calcPlainMetricReplicas: the pods with a sample are averaged; a pod still starting reports no load, since
         # traffic reaches only ready pods.
-        counted = obs.ready + obs.reporting
+        counted = obs.ready - obs.ready_missing + obs.reporting
         unready = obs.pending - obs.reporting - obs.missing
+        missing = obs.missing + obs.ready_missing
         if counted == 0:
             return None  # no metric from any pod: the controller leaves the count alone
         total = self.metric(obs)
         ratio = total / counted / self.target
         up_with_unready = unready > 0 and ratio > 1
-        if not up_with_unready and obs.missing == 0:
+        if not up_with_unready and missing == 0:
             return current if abs(ratio - 1) <= self.tolerance else math.ceil(ratio * counted)
-        if obs.missing and ratio < 1:   # on a scale-down a pod with no sample counts as using the target
-            total += obs.missing * self.target
-            counted += obs.missing
-        elif obs.missing and ratio > 1:  # on a scale-up, as using nothing
-            counted += obs.missing
+        if missing and ratio < 1:   # on a scale-down a pod with no sample counts as using the target
+            total += missing * self.target
+            counted += missing
+        elif missing and ratio > 1:  # on a scale-up, as using nothing
+            counted += missing
         if up_with_unready:
             counted += unready
         new_ratio = total / counted / self.target

@@ -6,8 +6,9 @@ from inference_autoscaling_bench.policies import Bounds, Hpa, Observation, Predi
 BOUNDS = Bounds(min_replicas=2, max_replicas=32)
 
 
-def obs(now=0.0, ready=4, pending=0, running=0, queued=0, slots=8, arrival_rate=0.0, reporting=0, missing=0):
-    return Observation(now, ready, pending, running, queued, slots, arrival_rate, reporting, missing)
+def obs(now=0.0, ready=4, pending=0, running=0, queued=0, slots=8, arrival_rate=0.0, reporting=0, missing=0,
+        ready_missing=0):
+    return Observation(now, ready, pending, running, queued, slots, arrival_rate, reporting, missing, ready_missing)
 
 
 class RatioTests(unittest.TestCase):
@@ -97,6 +98,15 @@ class GroupPodsTests(unittest.TestCase):
         # 20 on 4 ready pods is 0.83; the 4 missing pods at the target make it (20 + 24) / 8 / 6 = 0.92, inside the
         # tolerance: hold at 8.
         self.assertEqual(Hpa("concurrency").recommend(obs(ready=4, pending=4, missing=4, running=20)), 8)
+
+    def test_a_ready_pod_with_no_sample_is_missing_too(self):
+        # groupPods looks for the metric before readiness: 12 requests on the 4 ready pods that report is 0.5; the 2
+        # ready pods not scraped yet count at the target on a scale-down, (12 + 12) / 6 / 6 = 0.67: ceil(4).
+        self.assertEqual(Hpa("concurrency").recommend(obs(ready=6, ready_missing=2, running=12)), 4)
+        self.assertEqual(Hpa("concurrency").recommend(obs(ready=6, running=12)), 2)
+        self.assertIsNone(Hpa("concurrency").recommend(obs(ready=2, ready_missing=2, running=12)))
+        with self.assertRaises(ValueError):
+            obs(ready=2, ready_missing=3)
 
     def test_starting_pods_cannot_be_more_than_pending(self):
         with self.assertRaises(ValueError):
