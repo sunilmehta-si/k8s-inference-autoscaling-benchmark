@@ -318,3 +318,45 @@ class PredictiveRunTests(unittest.TestCase):
             with self.subTest(options=options):
                 run = sim.simulate(trace_, w, Predictive("concurrency"), route_seed=1, **options)
                 self.assertEqual(len(run.ttft), len(trace_))
+
+
+class Grower(Static):
+    """Two pods, four from the first sync on; writes down how the pods still starting were reported at every sync."""
+
+    def __init__(self):
+        super().__init__(2)
+        self.seen = []
+
+    def decide(self, obs, bounds):
+        self.seen.append((obs.now, obs.pending, obs.reporting, obs.missing, obs.ready_missing))
+        return 4
+
+
+class StartingPodsTests(unittest.TestCase):
+    """A pod still starting is Pending by default; with starting_running it runs and is scraped before it is Ready."""
+
+    def seen(self, startup=45, **options):
+        policy = Grower()
+        sim.simulate(trace((1.0, 400, 10)), tiny_workload(90), policy, sim.Replica(startup_s=startup), ONE, **options)
+        return {t: rest for t, *rest in policy.seen}
+
+    def test_by_default_every_starting_pod_is_pending(self):
+        self.assertTrue(all(reporting == missing == ready_missing == 0
+                            for _, reporting, missing, ready_missing in self.seen().values()))
+
+    def test_without_scraping_a_running_pod_reports_at_once(self):
+        self.assertEqual(self.seen(starting_running=True)[30.0], [2, 2, 0, 0])
+
+    def test_with_scraping_it_is_missing_until_a_rule_evaluation_after_its_first_scrape(self):
+        # Route seed 0: the rule runs at 4.68 s past each 15 s; the two pods created at 15 s are scraped 12.08 s and
+        # 4.04 s past (the next two draws). The one scraped at 19.04 s is in the rule at 19.68 s; the one scraped at
+        # 27.08 s is still missing at the sync at 30 s and in the rule at 34.68 s.
+        seen = self.seen(starting_running=True, scrape_s=15)
+        self.assertEqual((seen[30.0], seen[45.0]), ([2, 1, 1, 0], [2, 2, 0, 0]))
+        self.assertEqual(seen[60.0], [0, 0, 0, 0])   # ready at 60 s
+
+    def test_a_pod_ready_before_its_first_sample_is_missing(self):
+        # Pods that start in 5 s: the two created at 15 s are ready at 20 s, and the one scraped at 27.08 s is in no
+        # rule evaluation until 34.68 s, so the sync at 30 s finds it ready with no sample.
+        seen = self.seen(startup=5, starting_running=True, scrape_s=15)
+        self.assertEqual(seen[30.0], [0, 0, 0, 1])

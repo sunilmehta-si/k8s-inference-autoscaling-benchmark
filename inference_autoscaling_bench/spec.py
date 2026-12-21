@@ -18,7 +18,9 @@ autoscaler's decisions) for any policy, route (`central`, the default: one share
 sent to a random ready pod when it arrives and waits in that pod's own queue, as behind a Kubernetes Service), lag
 (seconds: the autoscaler acts on the signal as it was that long ago, as when it reads it through Prometheus) and scrape
 (seconds: each pod is scraped at that interval at its own offset, a rule evaluated at that interval at its own offset
-sums the latest samples, and the autoscaler reads the latest evaluation; not combined with lag).
+sums the latest samples, and the autoscaler reads the latest evaluation; not combined with lag) and starting (`pending`,
+the default: a pod still starting is in phase Pending and the HPA averages over ready pods; `running`: it is running
+but not Ready, as on the cluster, and once it has a sample the HPA averages it in, as its groupPods does).
 """
 from __future__ import annotations
 
@@ -46,6 +48,7 @@ class Spec:
     pod_queues: bool = False
     metrics_lag_s: float = 0.0
     scrape_s: float = 0.0
+    starting_running: bool = False
 
 
 def parse(text: str, base: Replica = Replica()) -> Spec:
@@ -88,16 +91,23 @@ def parse(text: str, base: Replica = Replica()) -> Spec:
             raise ValueError("scrape must be positive")
         if lag:
             raise ValueError("set lag or scrape, not both")
+    starting_running = False
+    if "starting" in params:
+        starting = params.pop("starting")
+        if starting not in ("pending", "running"):
+            raise ValueError(f"starting must be pending or running, not {starting!r}")
+        starting_running = starting == "running"
     if "startup" in params:
         replica = replace(base, startup_s=_number(float, "startup", params.pop("startup")))
     label = label or (body if options else kind)
     if kind.startswith("static-"):
         if params:
-            raise ValueError(f"a static pool takes no options besides startup, min, sync, route, lag and scrape, not {', '.join(params)}")
+            raise ValueError(f"a static pool takes no options besides startup, min, sync, route, lag, scrape and starting, not {', '.join(params)}")
         size = _number(int, "pool size", kind[len("static-"):])
         if size < 1:
             raise ValueError("a static pool needs at least one pod")
-        return Spec(label, text, lambda: Static(size), replica, minimum, sync, pod_queues, lag, scrape)
+        return Spec(label, text, lambda: Static(size), replica, minimum, sync, pod_queues, lag, scrape,
+                    starting_running)
     external = kind.startswith(("keda-", "external-"))
     predictive = kind.startswith("predict-")
     signal = kind.partition("-")[2] if kind.startswith(("hpa-", "keda-", "external-", "predict-")) else ""
@@ -115,16 +125,16 @@ def parse(text: str, base: Replica = Replica()) -> Spec:
     for key, value in params.items():
         if key not in keys:
             extra = ", floor" if predictive else ""
-            raise ValueError(f"unknown option {key!r}; choose from {', '.join(sorted(keys))}{extra}, startup, min, sync, route, lag, scrape")
+            raise ValueError(f"unknown option {key!r}; choose from {', '.join(sorted(keys))}{extra}, startup, min, sync, route, lag, scrape, starting")
         arguments[PREDICT_ARGUMENT.get(key, HPA_ARGUMENT.get(key, key))] = _number(keys[key], key, value)
     if predictive:
         # One pod startup ahead unless the spec says otherwise: pods ordered now are ready when the load arrives.
         arguments.setdefault("horizon_s", replica.startup_s)
         Predictive(signal, **arguments)   # refuse a bad horizon, alpha or beta when the spec is read, not mid-run
         return Spec(label, text, lambda: Predictive(signal, name=label, **arguments), replica, minimum, sync, pod_queues,
-                    lag, scrape)
+                    lag, scrape, starting_running)
     return Spec(label, text, lambda: Hpa(signal, name=label, external=external, **arguments), replica, minimum, sync,
-                pod_queues, lag, scrape)
+                pod_queues, lag, scrape, starting_running)
 
 
 def with_route(text: str, route: str) -> str:

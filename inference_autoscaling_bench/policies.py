@@ -8,6 +8,14 @@ differences between signals are only meaningful if the controller around them is
      the metric (the controller does this so that pods still starting are not ignored). If that moves the ratio
      inside the tolerance, or across 1, change nothing; otherwise it sets the count.
   3. desired = ceil(ratio * pods counted), bounded by the minimum and maximum.
+
+Steps 1 and 2 are `calcPlainMetricReplicas` in pkg/controller/podautoscaler/replica_calculator.go, whose `groupPods`
+sorts pods three ways for a Pods metric: a pod in phase Pending is unready (step 2); a running pod with no sample yet
+is missing (counted as using the target on a scale-down and nothing on a scale-up); and a running pod with a sample
+counts in the average whether or not it is Ready, because readiness is checked for CPU only. By default the model
+treats every pod still starting as Pending, so only ready pods are averaged. An `Observation` that says how many of
+the pods still starting are running with a sample (`reporting`) or without one (`missing`) gets the controller's
+arithmetic for those, as on the cluster, where a simulated pod runs at once and is scraped before it is Ready.
   4. Stabilization: scaling up follows the lowest recommendation in the up window (0 s by default, so the latest);
      scaling down follows the highest recommendation in the down window (300 s by default).
   5. Scale-up rate limit: at most the larger of +4 pods and doubling per sync period (the default policies).
@@ -62,6 +70,16 @@ class Observation:
     queued: int         # requests waiting for a free slot
     slots: int          # concurrent requests one pod can serve
     arrival_rate: float  # requests per second over the trailing rate window
+    reporting: int = 0  # of the pods still starting, those running with a sample of the metric (it reads nothing)
+    missing: int = 0    # of the pods still starting, those running with no sample yet; the rest are in phase Pending
+    ready_missing: int = 0   # of the ready pods, those with no sample yet (a pod that started faster than it was scraped)
+
+    def __post_init__(self):
+        if self.reporting < 0 or self.missing < 0 or self.reporting + self.missing > self.pending:
+            raise ValueError(f"of {self.pending} pods still starting, {self.reporting} reporting and {self.missing} missing "
+                             "is not possible")
+        if not 0 <= self.ready_missing <= self.ready:
+            raise ValueError(f"of {self.ready} ready pods, {self.ready_missing} missing is not possible")
 
 
 class Policy:
@@ -138,20 +156,32 @@ class Hpa(Policy):
             total = self.metric(obs)
             ratio = total / current / self.target
             return current if abs(ratio - 1) <= self.tolerance else math.ceil(total / self.target)
-        if obs.ready == 0:
+        # calcPlainMetricReplicas: the pods with a sample are averaged; a pod still starting reports no load, since
+        # traffic reaches only ready pods.
+        counted = obs.ready - obs.ready_missing + obs.reporting
+        unready = obs.pending - obs.reporting - obs.missing
+        missing = obs.missing + obs.ready_missing
+        if counted == 0:
             return None  # no metric from any pod: the controller leaves the count alone
         total = self.metric(obs)
-        ratio = total / obs.ready / self.target
-        if abs(ratio - 1) <= self.tolerance:
+        ratio = total / counted / self.target
+        up_with_unready = unready > 0 and ratio > 1
+        if not up_with_unready and missing == 0:
+            return current if abs(ratio - 1) <= self.tolerance else math.ceil(ratio * counted)
+        if missing and ratio < 1:   # on a scale-down a pod with no sample counts as using the target
+            total += missing * self.target
+            counted += missing
+        elif missing and ratio > 1:  # on a scale-up, as using nothing
+            counted += missing
+        if up_with_unready:
+            counted += unready
+        new_ratio = total / counted / self.target
+        if abs(new_ratio - 1) <= self.tolerance or new_ratio < 1 < ratio or ratio < 1 < new_ratio:
             return current
-        counted = obs.ready
-        if ratio > 1 and obs.pending > 0:
-            counted = obs.ready + obs.pending
-            new_ratio = total / counted / self.target
-            if abs(new_ratio - 1) <= self.tolerance or (new_ratio < 1 < ratio):
-                return current
-            ratio = new_ratio
-        return math.ceil(ratio * counted)
+        desired = math.ceil(new_ratio * counted)
+        if (new_ratio < 1 and desired > current) or (new_ratio > 1 and desired < current):
+            return current   # the pods added to the average would turn the change around
+        return desired
 
     def _remember(self, now: float, desired: int, current: int, bounds: Bounds) -> int:
         desired = max(bounds.min_replicas, min(bounds.max_replicas, desired))

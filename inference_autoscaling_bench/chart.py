@@ -1,11 +1,14 @@
 """One SVG of the first run: the demand, the pods each policy kept, and the queue it let build."""
 from __future__ import annotations
 
+from html import escape
+
 W, H = 760, 560
 LEFT, RIGHT, TOP = 56, 16, 52
 PANEL_H, GAP = 128, 34
 PALETTE = ["#0072b2", "#d55e00", "#009e73", "#cc79a7", "#e69f00", "#56b4e9", "#7a5c00", "#44aa99"]
 QUEUE_CLIP = 1000
+LEGEND_ROW = 18
 
 
 def _scale(value: float, top: float, y0: float, height: float) -> float:
@@ -26,24 +29,31 @@ def svg(doc: dict) -> str:
     labels = [p["label"] for p in doc["policies"]]
     colour = {label: PALETTE[i % len(PALETTE)] for i, label in enumerate(labels)}
     timelines = doc["timelines"]
+    # The legend wraps onto as many rows as it needs, and the panels move down by the extra rows: a legend that stopped
+    # at the edge left the last policies' lines with no name.
+    entries, lx, row = [], LEFT, 0
+    for label in labels:
+        span = 30 + 7 * len(label)
+        if lx > LEFT and lx + span - 8 > W - RIGHT:
+            lx, row = LEFT, row + 1
+        entries.append((label, lx, 16 + row * LEGEND_ROW))
+        lx += span
+    top_y = TOP + row * LEGEND_ROW
+    height = H + row * LEGEND_ROW
     out = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
-        f'aria-label="Demand, pods and queue over the first run of {doc["workload"]["name"]}">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {height}" width="{W}" height="{height}" role="img" '
+        f'aria-label="Demand, pods and queue over the first run of {escape(doc["workload"]["name"])}">',
         "<style>:root{--fg:#24292f;--grid:#d0d7de;--bg:#fff}@media (prefers-color-scheme:dark){:root{--fg:#e6edf3;--grid:#30363d;--bg:#0d1117}}"
         "text{fill:var(--fg);font:12px system-ui,sans-serif}.grid{stroke:var(--grid);stroke-width:1}.t{font-weight:600}</style>",
-        f'<rect width="{W}" height="{H}" fill="var(--bg)"/>',
+        f'<rect width="{W}" height="{height}" fill="var(--bg)"/>',
     ]
-    lx = LEFT
-    for label in labels:
+    for label, lx, ly in entries:
         dash = ' stroke-dasharray="5 3"' if label.startswith("static-") else ""
-        out.append(f'<line x1="{lx}" y1="16" x2="{lx + 18}" y2="16" stroke="{colour[label]}" stroke-width="3"{dash}/>')
-        out.append(f'<text x="{lx + 22}" y="20">{label}</text>')
-        lx += 30 + 7 * len(label)
-        if lx > W - 120:
-            break
+        out.append(f'<line x1="{lx}" y1="{ly}" x2="{lx + 18}" y2="{ly}" stroke="{colour[label]}" stroke-width="3"{dash}/>')
+        out.append(f'<text x="{lx + 22}" y="{ly + 4}">{escape(label)}</text>')
 
     def panel(index: int, title: str, top: float, unit: str):
-        y0 = TOP + index * (PANEL_H + GAP)
+        y0 = top_y + index * (PANEL_H + GAP)
         out.append(f'<text class="t" x="{LEFT}" y="{y0 - 8}">{title}</text>')
         for fraction in (0, 0.5, 1):
             y = y0 + PANEL_H - fraction * PANEL_H
@@ -71,6 +81,6 @@ def svg(doc: dict) -> str:
         dash = ' stroke-dasharray="5 3"' if label.startswith("static-") else ""
         out.append(f'<polyline points="{pts}" fill="none" stroke="{colour[label]}" stroke-width="2"{dash}/>')
     for minute in range(0, int(duration // 60) + 1, 5):
-        out.append(f'<text x="{x(minute * 60):.1f}" y="{TOP + 3 * PANEL_H + 2 * GAP + 16}" text-anchor="middle">{minute} min</text>')
+        out.append(f'<text x="{x(minute * 60):.1f}" y="{top_y + 3 * PANEL_H + 2 * GAP + 16}" text-anchor="middle">{minute} min</text>')
     out.append("</svg>")
     return "\n".join(out) + "\n"

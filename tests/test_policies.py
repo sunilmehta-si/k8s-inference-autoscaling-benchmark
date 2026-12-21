@@ -6,8 +6,9 @@ from inference_autoscaling_bench.policies import Bounds, Hpa, Observation, Predi
 BOUNDS = Bounds(min_replicas=2, max_replicas=32)
 
 
-def obs(now=0.0, ready=4, pending=0, running=0, queued=0, slots=8, arrival_rate=0.0):
-    return Observation(now, ready, pending, running, queued, slots, arrival_rate)
+def obs(now=0.0, ready=4, pending=0, running=0, queued=0, slots=8, arrival_rate=0.0, reporting=0, missing=0,
+        ready_missing=0):
+    return Observation(now, ready, pending, running, queued, slots, arrival_rate, reporting, missing, ready_missing)
 
 
 class RatioTests(unittest.TestCase):
@@ -69,6 +70,49 @@ class StartingPodsTests(unittest.TestCase):
     def test_pending_pods_do_not_stop_a_scale_down(self):
         self.assertEqual(Hpa("concurrency").decide(obs(ready=10, pending=2, running=30), BOUNDS), 5)
 
+
+
+class GroupPodsTests(unittest.TestCase):
+    """calcPlainMetricReplicas with groupPods (pkg/controller/podautoscaler/replica_calculator.go): for a Pods metric a
+    running pod with a sample counts in the average whether or not it is Ready; one with no sample is missing."""
+
+    def test_a_running_starting_pod_with_a_sample_counts_in_the_average(self):
+        # 40 requests over 4 ready and 4 starting pods is 0.83 of the target: the controller asks for ceil(40/6) = 7,
+        # a scale-down the window holds off, where 4 Pending pods would have held at 8.
+        self.assertEqual(Hpa("concurrency").recommend(obs(ready=4, pending=4, reporting=4, running=40)), 7)
+        self.assertEqual(Hpa("concurrency").recommend(obs(ready=4, pending=4, running=40)), 8)
+
+    def test_starting_pods_with_samples_are_enough_for_a_decision(self):
+        self.assertEqual(Hpa("concurrency").recommend(obs(ready=0, pending=3, reporting=3, queued=50)), 9)
+        self.assertIsNone(Hpa("concurrency").recommend(obs(ready=0, pending=3, missing=3, queued=50)))
+
+    def test_a_missing_pod_counts_as_using_the_target_on_a_scale_down(self):
+        # 12 requests on 4 ready pods is 0.5; with the 2 missing pods at the target, (12 + 12) / 6 / 6 = 0.67: ceil(4).
+        self.assertEqual(Hpa("concurrency").recommend(obs(ready=4, pending=2, missing=2, running=12)), 4)
+        self.assertEqual(Hpa("concurrency").recommend(obs(ready=4, pending=2, running=12)), 2)
+
+    def test_a_missing_pod_counts_as_using_nothing_on_a_scale_up(self):
+        self.assertEqual(Hpa("concurrency").recommend(obs(ready=4, pending=2, missing=2, running=48)), 8)
+
+    def test_a_missing_pod_that_turns_a_scale_down_around_holds(self):
+        # 20 on 4 ready pods is 0.83; the 4 missing pods at the target make it (20 + 24) / 8 / 6 = 0.92, inside the
+        # tolerance: hold at 8.
+        self.assertEqual(Hpa("concurrency").recommend(obs(ready=4, pending=4, missing=4, running=20)), 8)
+
+    def test_a_ready_pod_with_no_sample_is_missing_too(self):
+        # groupPods looks for the metric before readiness: 12 requests on the 4 ready pods that report is 0.5; the 2
+        # ready pods not scraped yet count at the target on a scale-down, (12 + 12) / 6 / 6 = 0.67: ceil(4).
+        self.assertEqual(Hpa("concurrency").recommend(obs(ready=6, ready_missing=2, running=12)), 4)
+        self.assertEqual(Hpa("concurrency").recommend(obs(ready=6, running=12)), 2)
+        self.assertIsNone(Hpa("concurrency").recommend(obs(ready=2, ready_missing=2, running=12)))
+        with self.assertRaises(ValueError):
+            obs(ready=2, ready_missing=3)
+
+    def test_starting_pods_cannot_be_more_than_pending(self):
+        with self.assertRaises(ValueError):
+            obs(ready=4, pending=2, reporting=2, missing=1)
+        with self.assertRaises(ValueError):
+            obs(ready=4, pending=2, reporting=-1)
 
 
 class ExternalMetricTests(unittest.TestCase):

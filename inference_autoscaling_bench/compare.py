@@ -230,8 +230,19 @@ def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodpu
 
 
 def load_cluster_runs(directory: str | Path) -> list[dict]:
-    runs = [json.loads(p.read_text()) for p in sorted(Path(directory).glob("**/*.json"))]
-    runs = [r for r in runs if r.get("summary", {}).get("source") == "cluster"]
+    found: dict[tuple, Path] = {}
+    runs = []
+    for path in sorted(Path(directory).glob("**/*.json")):
+        run = json.loads(path.read_text())
+        if not isinstance(run, dict) or not isinstance(run.get("summary"), dict) or run["summary"].get("source") != "cluster":
+            continue
+        # Two dispatches downloaded into one directory give each seed twice: the medians would be over both, and a
+        # policy run on 3 seeds would read as 6.
+        key = (run["summary"].get("policy"), run["summary"].get("seed"))
+        if key in found:
+            raise ValueError(f"{key[0]} seed {key[1]} is in both {found[key]} and {path}: compare one dispatch at a time")
+        found[key] = path
+        runs.append(run)
     if not runs:
         raise ValueError(f"no cluster runs in {directory}")
     return runs
@@ -262,6 +273,12 @@ def models(run: dict, workload: Workload) -> dict[str, dict]:
 
 
 def build(title: str, workload: Workload, cluster_runs: list[dict]) -> dict:
+    # Each run records the workload it replayed. Set beside another workload's trace it is compared with a simulation of
+    # requests it never sent, and every number in the report says so without a word.
+    other = sorted({r["config"].get("workload") for r in cluster_runs} - {workload.name}, key=str)
+    if other:
+        raise ValueError(f"cluster runs of {', '.join(map(str, other))} cannot be compared on {workload.name}: "
+                         "give the workload they replayed")
     rows = []
     for run in sorted(cluster_runs, key=lambda r: (r["summary"]["policy"], r["summary"]["seed"])):
         summary = {k: v for k, v in run["summary"].items() if k not in ("policy", "seed", "source")}
@@ -296,7 +313,11 @@ def _cell(values: list[float], fmt) -> str:
 
 def _diff(cluster: list[float], model: list[float], key: str, fmt) -> str:
     diff = statistics.median(cluster) - statistics.median(model)
-    return ("+" if diff > 0 else "") + (fmt(diff) if key != "goodput" else f"{diff * 100:.1f} points")
+    text = fmt(diff) if key != "goodput" else f"{diff * 100:.1f} points"
+    # A difference that rounds to nothing is written as nothing, not "-0" or "+0.0 points": the sign is the rounded one.
+    if not any(c in "123456789" for c in text):
+        return text.lstrip("-")
+    return ("+" if diff > 0 else "") + text
 
 
 def markdown(doc: dict, workloads: str = "../../workloads") -> str:

@@ -84,6 +84,16 @@ class RunTests(unittest.TestCase):
                 self.assertIn("not a chat completion chunk", result.error)
                 self.assertIsNotNone(result.e2e_s)
 
+    def test_a_choice_whose_delta_is_not_an_object_is_a_failure(self):
+        # After two good chunks, a delta that is a string raised AttributeError, which the thread did not catch: the
+        # result stayed as it stood, status 200 with a first token and no error, and counted as answered.
+        for event in (b'data: {"choices": [{"delta": "x"}]}\n\n', b'data: {"choices": [{"delta": ["a"]}]}\n\n'):
+            with self.subTest(event=event), FakeModelServer(tail=event) as server:
+                [result] = client.run(server.url, "m", trace((0.0, 5, 2)), lead_s=0.0)
+                self.assertFalse(result.ok)
+                self.assertIn("not a chat completion chunk", result.error)
+                self.assertIsNotNone(result.e2e_s)
+
     def test_a_non_http_endpoint_is_refused(self):
         with self.assertRaises(ValueError):
             client.run("https://example.com", "m", trace((0.0, 5, 1)))

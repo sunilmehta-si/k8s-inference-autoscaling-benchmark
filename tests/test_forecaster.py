@@ -29,6 +29,14 @@ class ArrivalsTests(unittest.TestCase):
         # b's six requests in the system are not counted as leaving: what b finished after the last look is not known
         self.assertEqual(arrivals.observe({"a": PodCount(14, 1)}), 4.0)
 
+    def test_a_pod_missing_from_one_look_is_not_new_when_it_comes_back(self):
+        # A scrape that fails marks a pod's series stale, so one instant query can leave a live pod out. When it was back
+        # it counted as new and brought every request it had ever had: 105 arrivals in a look where 5 arrived.
+        arrivals = Arrivals()
+        arrivals.observe({"a": PodCount(10, 1), "b": PodCount(100, 2)})
+        self.assertEqual(arrivals.observe({"a": PodCount(12, 1)}), 2.0)
+        self.assertEqual(arrivals.observe({"a": PodCount(12, 1), "b": PodCount(105, 2)}), 5.0)
+
     def test_a_counter_that_resets_counts_from_zero(self):
         arrivals = Arrivals()
         arrivals.observe({"a": PodCount(500, 3)})
@@ -384,6 +392,40 @@ class ControllerTests(unittest.TestCase):
         thread.join(timeout=5)
         self.assertFalse(thread.is_alive())
         self.assertEqual(len(ticks), 3)
+
+    def test_a_look_longer_than_a_period_skips_the_slots_it_overran(self):
+        # A look that takes 40 s of a 15 s period (five slow queries to Prometheus at their timeout) left the loop two
+        # slots behind, and it caught up by looking back to back: three looks within 5 s, Holt's trend divided by the
+        # sliver of time between them. It now waits for the next slot that is still ahead.
+        import io
+        from inference_autoscaling_bench.forecaster import Controller, Forecaster
+        clock = Clock()
+        at = []
+
+        class Slow(Controller):
+            def tick(self):
+                at.append(clock.t)
+                if len(at) == 1:
+                    clock.t += 40
+                if len(at) == 4:
+                    self.stop()
+
+        class Waiting:
+            stopped = False
+
+            def is_set(self):
+                return self.stopped
+
+            def set(self):
+                self.stopped = True
+
+            def wait(self, seconds):
+                clock.t += seconds
+
+        controller = Slow("http://p:9090", Forecaster(), period_s=15, clock=clock, log=io.StringIO())
+        controller._stop = Waiting()
+        controller.run()
+        self.assertEqual(at, [1000.0, 1045.0, 1060.0, 1075.0])
 
 
     def test_the_loop_outlives_a_tick_that_fails_unexpectedly(self):

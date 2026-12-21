@@ -22,6 +22,11 @@ What is modelled, and where it is a simplification (docs/methodology.md says why
   evaluated every `scrape_s` seconds at its own offset and sums the latest sample of every pod; and the autoscaler
   reads the latest evaluation at each sync. Each pod's sample then has its own age, from nothing to two intervals, and
   a pod's first sample after it is created arrives within one interval. The two options are not combined.
+* A pod still starting is in phase Pending by default, so the autoscaler averages the metric over ready pods only.
+  With `starting_running=True` it is running but not Ready, as a simulated pod on the cluster is, and has a sample of
+  its own (no load, since traffic reaches only ready pods): at once, or with `scrape_s` from the first rule evaluation
+  after its first scrape, before which it is missing, ready or not. The HPA's arithmetic for each case is in
+  `policies.Hpa`.
 """
 from __future__ import annotations
 
@@ -54,7 +59,7 @@ class Replica:
 
 
 class _Pod:
-    __slots__ = ("id", "born", "ready_at", "state", "running", "died", "waiting", "sample")
+    __slots__ = ("id", "born", "ready_at", "state", "running", "died", "waiting", "sample", "scraped", "recorded")
 
     def __init__(self, ident: int, born: float, ready_at: float, state: str):
         self.id, self.born, self.ready_at, self.state = ident, born, ready_at, state
@@ -62,6 +67,8 @@ class _Pod:
         self.waiting: deque[int] = deque()   # only used with pod_queues
         self.died: float | None = None
         self.sample = (0, 0)                 # (running, waiting) at the pod's latest scrape; only used with scrape_s
+        self.scraped = False                 # scraped at least once; only used with scrape_s
+        self.recorded = False                # in a rule evaluation since its first scrape; only used with scrape_s
 
 
 @dataclass
@@ -82,7 +89,8 @@ class Run:
 
 def simulate(trace: list[Request], workload: Workload, policy: Policy, replica: Replica = Replica(),
              bounds: Bounds = Bounds(), sync_period_s: float = SYNC_PERIOD_S, pod_queues: bool = False,
-             route_seed: int = 0, metrics_lag_s: float = 0.0, scrape_s: float = 0.0) -> Run:
+             route_seed: int = 0, metrics_lag_s: float = 0.0, scrape_s: float = 0.0,
+             starting_running: bool = False) -> Run:
     if metrics_lag_s < 0:
         raise ValueError("the metrics lag cannot be negative")
     if scrape_s < 0:
@@ -207,11 +215,14 @@ def simulate(trace: list[Request], workload: Workload, policy: Policy, replica: 
         elif kind == _SCRAPE:
             if payload.state != "gone" and now <= duration:   # a pod is scraped from creation, ready or not, until it is gone
                 payload.sample = (payload.running, len(payload.waiting))
+                payload.scraped = True
                 push(now + scrape_s, _SCRAPE, payload)
         elif kind == _RULE:
             # The rule sums the latest sample of every pod that exists. Requests in a shared queue belong to no pod, so
             # with one shared queue they are read here, at the evaluation.
             live = [p for p in pods if p.state != "gone"]
+            for p in live:
+                p.recorded = p.recorded or p.scraped
             recorded = (sum(p.sample[0] for p in live), sum(p.sample[1] for p in live) + len(queue), arrival_rate(now))
         else:
             ready = [p for p in pods if p.state == "ready"]
@@ -224,7 +235,14 @@ def simulate(trace: list[Request], workload: Workload, policy: Policy, replica: 
                 running, waiting, rate = recorded
             else:
                 _, running, waiting, rate = _as_of(seen, now - metrics_lag_s)
-            obs = Observation(now, len(ready), len(pending), running, waiting, replica.slots, rate)
+            reporting = missing = ready_missing = 0
+            if starting_running:
+                reporting = sum(p.recorded for p in pending) if scrape_s else len(pending)
+                missing = len(pending) - reporting
+                # A pod that became ready before a rule evaluation had its first sample is missing too.
+                ready_missing = sum(not p.recorded for p in ready) if scrape_s else 0
+            obs = Observation(now, len(ready), len(pending), running, waiting, replica.slots, rate, reporting, missing,
+                              ready_missing)
             desired = policy.decide(obs, bounds)
             if desired is None:
                 continue

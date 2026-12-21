@@ -84,11 +84,43 @@ class BuildTests(unittest.TestCase):
         self.assertRegex(line, r"\| -\d+\.\d points \|$")
 
 
+    def test_a_difference_that_rounds_to_nothing_has_no_sign(self):
+        count = lambda v: f"{v:,.0f}"
+        self.assertEqual(compare._diff([0.5], [0.5004], "goodput", None), "0.0 points")
+        self.assertEqual(compare._diff([0.5004], [0.5], "goodput", None), "0.0 points")
+        self.assertEqual(compare._diff([1000.2], [1000.6], "ttft_p95_ms", count), "0")
+        self.assertEqual(compare._diff([0.5006], [0.5], "goodput", None), "+0.1 points")
+        self.assertEqual(compare._diff([998.0], [1000.0], "ttft_p95_ms", count), "-2")
+        self.assertEqual(compare._diff([12001.0], [10000.0], "ttft_p95_ms", count), "+2,001")
+
+
+    def test_runs_of_another_workload_are_refused(self):
+        run = cluster_run()
+        run["config"]["workload"] = "ramp-300"
+        with self.assertRaisesRegex(ValueError, "cluster runs of ramp-300 cannot be compared on smoke"):
+            compare.build("T", SMOKE, [cluster_run(seed=2), run])
+
+
 class LoadTests(unittest.TestCase):
     def test_only_cluster_runs_are_loaded(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "a.json").write_text(json.dumps(cluster_run()))
             (Path(tmp) / "other.json").write_text(json.dumps({"summary": {"source": "simulation"}}))
+            self.assertEqual(len(compare.load_cluster_runs(tmp)), 1)
+
+    def test_the_same_policy_and_seed_twice_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for dispatch in ("1", "2"):
+                (Path(tmp) / dispatch).mkdir()
+                (Path(tmp) / dispatch / "run.json").write_text(json.dumps(cluster_run()))
+            with self.assertRaisesRegex(ValueError, "hpa-concurrency seed 1 is in both"):
+                compare.load_cluster_runs(tmp)
+
+    def test_json_that_is_not_a_run_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.json").write_text(json.dumps(cluster_run()))
+            (Path(tmp) / "list.json").write_text("[1, 2]")
+            (Path(tmp) / "odd.json").write_text(json.dumps({"summary": "x"}))
             self.assertEqual(len(compare.load_cluster_runs(tmp)), 1)
 
     def test_an_empty_directory_is_an_error(self):

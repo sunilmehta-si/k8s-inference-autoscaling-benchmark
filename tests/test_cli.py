@@ -67,6 +67,25 @@ class CommandTests(unittest.TestCase):
                 self.assertIn("the cluster runs predict-{concurrency,queue,utilization} with the model's defaults", str(code))
                 run.assert_not_called()
 
+    def test_cluster_run_refuses_options_a_label_or_a_signal_the_cluster_has_not(self):
+        from unittest import mock
+        for text in ("hpa-queue:target=3", "fast=hpa-concurrency", "keda-rps", "external-concurrency:down=60",
+                     "static-24:startup=10", "hpa-rps"):
+            with self.subTest(policy=text), mock.patch("inference_autoscaling_bench.cluster.run_on_cluster") as run:
+                code, _, _ = run_cli("cluster-run", "--policy", text, "--workload", SMOKE, "--out", "/nonexistent")
+                self.assertIn("the cluster runs static-N, and hpa-, keda- or external-", str(code))
+                run.assert_not_called()
+
+    def test_cluster_run_takes_what_the_cluster_runs(self):
+        from unittest import mock
+        document = {"summary": {"goodput": 0.9, "ttft_p95_ms": 900.0, "replica_seconds": 100.0, "peak_replicas": 4}}
+        for text in ("static-24", "hpa-queue", "keda-utilization", "external-concurrency"):
+            with self.subTest(policy=text), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch("inference_autoscaling_bench.cluster.run_on_cluster", return_value=document) as run:
+                code, _, _ = run_cli("cluster-run", "--policy", text, "--workload", SMOKE, "--out", str(Path(tmp) / "r.json"))
+                self.assertEqual(code, 0)
+                run.assert_called_once()
+
     def test_cluster_run_takes_a_predictive_policy_on_a_cluster_signal(self):
         from unittest import mock
         document = {"summary": {"goodput": 0.9, "ttft_p95_ms": 900.0, "replica_seconds": 100.0, "peak_replicas": 4}}
@@ -96,6 +115,13 @@ class CommandTests(unittest.TestCase):
             self.assertIn(f"predict-{signal}", out)
         for key in ("horizon", "alpha", "beta", "floor"):
             self.assertIn(key, out)
+
+    def test_policies_lists_every_option_a_spec_takes(self):
+        from inference_autoscaling_bench import spec
+        code, out, _ = run_cli("policies")
+        listed = set(re.findall(r"\b[a-z_]+\b", out.split("Keys:", 1)[1]))
+        for key in [*spec.HPA_KEYS, *spec.PREDICT_KEYS, "floor", "startup", "min", "sync", "route", "lag", "scrape", "starting"]:
+            self.assertIn(key, listed)
 
     def test_policies_lists_every_signal_with_its_default_target(self):
         code, out, _ = run_cli("policies")
