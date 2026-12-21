@@ -121,6 +121,14 @@ def cmd_forecaster(args) -> int:
 def cmd_cluster_run(args) -> int:
     spec = _specs([args.policy])[0]
     policy = spec.make()
+    kind, _, signal = args.policy.partition("-")
+    if not (kind == "static" and signal.isdigit()) and not (kind in ("hpa", "keda", "external")
+                                                            and signal in forecaster.CLUSTER_SIGNALS) \
+            and not isinstance(policy, Predictive):
+        # The cluster's scripts set the HPA's target, windows and limits from the manifests and STARTUP_S, and read no
+        # option: `hpa-queue:target=3` ran the target of 1 under the label of 3, and `hpa-rps` has no metric to read.
+        raise SystemExit(f"iab: the cluster runs static-N, and hpa-, keda- or external- on "
+                         f"{', '.join(forecaster.CLUSTER_SIGNALS)}, with no options or label, not {args.policy!r}")
     if isinstance(policy, Predictive) and (policy.signal not in forecaster.CLUSTER_SIGNALS
                                            or args.policy != f"predict-{policy.signal}"):
         # The cluster's forecaster has the model's defaults and the HPA's own targets; a label or an option would name a
