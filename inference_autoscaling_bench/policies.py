@@ -155,7 +155,7 @@ class Hpa(Policy):
                 return None
             total = self.metric(obs)
             ratio = total / current / self.target
-            return current if abs(ratio - 1) <= self.tolerance else math.ceil(total / self.target)
+            return current if self._within(ratio) else math.ceil(total / self.target)
         # calcPlainMetricReplicas: the pods with a sample are averaged; a pod still starting reports no load, since
         # traffic reaches only ready pods.
         counted = obs.ready - obs.ready_missing + obs.reporting
@@ -167,7 +167,7 @@ class Hpa(Policy):
         ratio = total / counted / self.target
         up_with_unready = unready > 0 and ratio > 1
         if not up_with_unready and missing == 0:
-            return current if abs(ratio - 1) <= self.tolerance else math.ceil(ratio * counted)
+            return current if self._within(ratio) else math.ceil(ratio * counted)
         if missing and ratio < 1:   # on a scale-down a pod with no sample counts as using the target
             total += missing * self.target
             counted += missing
@@ -176,12 +176,18 @@ class Hpa(Policy):
         if up_with_unready:
             counted += unready
         new_ratio = total / counted / self.target
-        if abs(new_ratio - 1) <= self.tolerance or new_ratio < 1 < ratio or ratio < 1 < new_ratio:
+        if self._within(new_ratio) or new_ratio < 1 < ratio or ratio < 1 < new_ratio:
             return current
         desired = math.ceil(new_ratio * counted)
         if (new_ratio < 1 and desired > current) or (new_ratio > 1 and desired < current):
             return current   # the pods added to the average would turn the change around
         return desired
+
+    def _within(self, ratio: float) -> bool:
+        """Whether a ratio is inside the tolerance, as the controller's `Tolerances.isWithin` asks it: against the two
+        edges, 1 - tolerance and 1 + tolerance. The distance from 1 is not the same test in floating point: abs(1.1 - 1)
+        is just above 0.1, so a ratio exactly on the upper edge (11 waiting on 10 pods) read as outside."""
+        return 1.0 - self.tolerance <= ratio <= 1.0 + self.tolerance
 
     def _remember(self, now: float, desired: int, current: int, bounds: Bounds) -> int:
         desired = max(bounds.min_replicas, min(bounds.max_replicas, desired))
@@ -253,7 +259,7 @@ class Predictive(Hpa):
             return None
         needed = ahead / self.target
         current = obs.ready + obs.pending
-        if current and abs(needed / current - 1) <= self.tolerance:
+        if current and self._within(needed / current):
             return current
         return math.ceil(needed)
 
