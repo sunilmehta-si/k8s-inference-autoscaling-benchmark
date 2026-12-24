@@ -68,6 +68,36 @@ class ValidationTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "must be finite"):
                 workload.from_dict(spec(**changes))
 
+    def test_a_field_of_the_wrong_type_is_refused_by_name_not_a_traceback(self):
+        # Each of these raised TypeError or OverflowError, which iab does not catch: a traceback instead of a message.
+        sizes = {"median": 100, "sigma": 0.5, "max": 1000}
+        for changes, message in (
+                ({"schedule": [0, 100]}, r"schedule is a list of \[second, requests per second\] pairs"),
+                ({"schedule": None}, "schedule is a list of"),
+                ({"schedule": [[0, 1, 2], [100, 1, 2]]}, "schedule is a list of"),
+                ({"schedule": [[0, None], [100, 1]]}, "a schedule rate must be a number, not None"),
+                ({"schedule": [[0, "fast"], [100, 1]]}, "a schedule rate must be a number, not 'fast'"),
+                ({"duration_s": None}, "duration_s must be a number, not None"),
+                ({"duration_s": [100]}, r"duration_s must be a number, not \[100\]"),
+                ({"slo_ttft_s": None}, "slo_ttft_s must be a number, not None"),
+                ({"slo_ttft_s": True}, "slo_ttft_s must be a number, not True"),
+                ({"prompt_tokens": 300}, "prompt_tokens is an object with median, sigma and max, not 300"),
+                ({"output_tokens": None}, "output_tokens is an object with median, sigma and max, not None"),
+                ({"prompt_tokens": {**sizes, "max": None}}, "prompt_tokens max must be a number, not None"),
+                ({"output_tokens": {**sizes, "median": [50]}}, r"output_tokens median must be a number, not \[50\]"),
+                ({"prompt_tokens": {**sizes, "max": float("inf")}}, "must be finite"),
+                ({"prompt_tokens": {**sizes, "max": float("nan")}}, "must be finite"),
+                ({"duration_s": 10 ** 400, "schedule": [[0, 1], [10 ** 400, 1]]}, "must be finite")):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
+                workload.from_dict(spec(**changes))
+        for whole in (3, None, "burst", [spec()]):
+            with self.subTest(whole=whole), self.assertRaisesRegex(ValueError, "a workload is a JSON object"):
+                workload.from_dict(whole)
+
+    def test_whole_numbers_and_decimals_are_both_numbers(self):
+        w = workload.from_dict(spec(duration_s=100.0, schedule=[[0, 1], [100.0, 2.5]], slo_ttft_s=2))
+        self.assertEqual((w.duration_s, w.peak_rate, w.slo_ttft_s, w.prompt_max), (100.0, 2.5, 2.0, 1000))
+
     def test_every_committed_workload_loads(self):
         for path in sorted((ROOT / "workloads").glob("*.json")):
             with self.subTest(path=path.name):
