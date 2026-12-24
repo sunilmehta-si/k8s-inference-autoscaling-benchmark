@@ -208,7 +208,13 @@ def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodpu
         if runs in seen:
             raise ValueError("the same dispatch is given twice: a claim needs separate dispatches of the same seeds")
         seen.append(runs)
-    per_dispatch = []
+    # Dispatches of the same comparison: one workload, and below, the same seeds. One dispatch of each of two ramps is
+    # not two dispatches of either, and "every seed of every dispatch" cannot be said of a seed one dispatch never ran.
+    workloads = sorted({str(doc["workload"]["name"]) for doc in docs if isinstance(doc.get("workload"), dict)})
+    if len(workloads) > 1:
+        raise ValueError(f"the dispatches are of different workloads ({', '.join(workloads)}): a claim needs separate "
+                         "dispatches of the same comparison")
+    per_dispatch, judged = [], []
     for doc in docs:
         theirs = {r["seed"]: r["cluster"][key] for r in doc["rows"] if r["policy"] == challenger}
         ours = {r["seed"]: r["cluster"][key] for r in doc["rows"] if r["policy"] == baseline}
@@ -218,6 +224,11 @@ def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodpu
         better = sum((theirs[s] - ours[s]) * direction > 0 for s in seeds)
         worse = sum((theirs[s] - ours[s]) * direction < 0 for s in seeds)
         per_dispatch.append({"seeds": len(seeds), "better": better, "worse": worse})
+        judged.append(seeds)
+    if any(seeds != judged[0] for seeds in judged):
+        raise ValueError("not the same seeds in every dispatch ("
+                         + "; ".join(", ".join(map(str, seeds)) for seeds in judged)
+                         + f"): a claim needs {challenger} and {baseline} on the same seeds each time")
     if len(docs) < 2:
         result = "one dispatch: no claim"
     elif all(d["better"] == d["seeds"] for d in per_dispatch):

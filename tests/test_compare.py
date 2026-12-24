@@ -468,6 +468,22 @@ class VerdictTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "the same dispatch is given twice"):
             compare.verdict([one, copy], "predict-concurrency", "hpa-concurrency")
 
+    def test_dispatches_of_different_workloads_are_not_one_comparison(self):
+        # One dispatch of each ramp passed for two dispatches of one: on the committed runs the tail was "better on every
+        # seed of every dispatch" from a single dispatch of the 300 s ramp and a single one of the 120 s ramp.
+        docs = [compare.read(ROOT / "results/predictive-cluster" / ramp / "dispatch-1") for ramp in ("ramp-300", "ramp-120")]
+        with self.assertRaisesRegex(ValueError, r"different workloads \(ramp-120, ramp-300\)"):
+            compare.verdict(docs, "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")
+        same = [compare.read(ROOT / "results/predictive-cluster/ramp-300" / d) for d in ("dispatch-1", "dispatch-2")]
+        self.assertEqual(compare.verdict(same, "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")["verdict"],
+                         "better on every seed of every dispatch")
+
+    def test_dispatches_of_other_seeds_are_not_one_comparison(self):
+        first = self.dispatch([(0.89, 0.91), (0.90, 0.92), (0.90, 0.93)])
+        second = self.dispatch([(0.88, 0.90), (0.90, 0.95)])   # seed 3 has no run here: not "every seed of both"
+        with self.assertRaisesRegex(ValueError, r"not the same seeds in every dispatch \(1, 2, 3; 1, 2\)"):
+            compare.verdict([first, second], "predict-concurrency", "hpa-concurrency")
+
     def test_a_metric_with_no_better_direction_has_no_verdict(self):
         # More pods at the peak is not "better"; it used to be judged as if higher were better, and a misspelt metric
         # fell through to a KeyError.
