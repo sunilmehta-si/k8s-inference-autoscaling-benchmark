@@ -309,6 +309,27 @@ class RunOnClusterTests(unittest.TestCase):
         self.assertGreaterEqual(len(hpa["rows"]), 1)
         self.assertEqual(hpa["rows"][0][1:], [5.0, 6.5])
 
+    def test_a_setting_exported_empty_is_the_default_as_in_the_scripts(self):
+        # The scripts read ${STARTUP_S:-45}: set but empty is 45. The runner read float("") after the client had replayed
+        # the whole trace, and the run was lost to "could not convert string to float".
+        from unittest import mock
+        empty = {"STARTUP_S": "", "MIN_REPLICAS": "", "MAX_REPLICAS": "", "DOWN_WINDOW_S": "", "HORIZON_S": ""}
+        with mock.patch.dict("os.environ", empty):
+            document, _ = self.run_policy("predict-concurrency")
+        self.assertEqual(document["config"], {"startup_s": 45.0, "min_replicas": 2, "max_replicas": 32, "down_window_s": 300.0,
+                                              "workload": document["config"]["workload"], "horizon_s": 45.0})
+        with mock.patch.dict("os.environ", {"STARTUP_S": "20", "HORIZON_S": ""}):
+            self.assertEqual(self.run_policy("predict-concurrency")[0]["config"]["horizon_s"], 20.0)
+
+    def test_a_setting_that_is_not_a_number_is_refused_before_the_client_starts(self):
+        from unittest import mock
+        from inference_autoscaling_bench.spec import parse
+        runner = ScriptedCluster([], time.time())
+        with mock.patch.dict("os.environ", {"DOWN_WINDOW_S": "5m"}), \
+                self.assertRaisesRegex(ValueError, "DOWN_WINDOW_S must be a number, not '5m'"):
+            cluster.run_on_cluster(parse("hpa-concurrency"), tiny_workload(duration=20), 1, "w.json", runner=runner)
+        self.assertFalse(any("apply" in call[0] or "delete" in call[0] for call in runner.calls))   # nothing was started
+
     def test_any_other_run_does_not_ask_for_a_forecaster(self):
         document, runner = self.run_policy("hpa-concurrency")
         self.assertNotIn("forecasts", document)
