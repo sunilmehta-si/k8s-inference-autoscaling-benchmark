@@ -290,3 +290,43 @@ class QuickStartVerdictTests(unittest.TestCase):
         code, out, _ = run_cli("verdict", *dirs)
         self.assertEqual(code, 0)
         self.assertIn("goodput: better on every seed of every dispatch", out)
+
+
+class WrongDirectoryTests(unittest.TestCase):
+    """A dataset (iab matrix) and a comparison (iab compare) are both a runs.json and a README.md, side by side under
+    results/: each command given the other kind used to end in a KeyError traceback."""
+
+    def test_report_refuses_a_comparison_and_says_what_renders_it(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(shutil.copytree(ROOT / "results/predictive-cluster/ramp-300/dispatch-1", Path(tmp) / "cmp"))
+            before = (copy / "README.md").read_text()
+            code, out, err = run_cli("report", str(copy))
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("is not a dataset iab matrix wrote", err)
+            self.assertIn("iab recompare", err)
+            self.assertEqual((copy / "README.md").read_text(), before)
+            self.assertFalse((copy / "chart.svg").exists())
+
+    def test_recompare_and_verdict_refuse_a_dataset_and_say_what_renders_it(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(shutil.copytree(ROOT / "results/predictive-cluster/model/ramp-300", Path(tmp) / "dataset"))
+            before = (copy / "runs.json").read_text()
+            for argv in (("recompare", str(copy), "--workload", str(ROOT / "workloads/ramp-300.json")),
+                         ("verdict", str(ROOT / "results/predictive-cluster/ramp-300/dispatch-1"), str(copy))):
+                with self.subTest(command=argv[0]):
+                    code, out, err = run_cli(*argv)
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertIn("is not a comparison iab compare wrote", err)
+                    self.assertIn("iab report", err)
+            self.assertEqual((copy / "runs.json").read_text(), before)
+
+    def test_a_runs_json_that_is_neither_is_refused_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "runs.json").write_text("[]\n")
+            for argv in (("report", tmp), ("verdict", tmp), ("recompare", tmp, "--workload", SMOKE)):
+                with self.subTest(command=argv[0]):
+                    code, out, err = run_cli(*argv)
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertRegex(err, r"^iab: .* is not a (dataset iab matrix|comparison iab compare) wrote\n$")
