@@ -14,6 +14,20 @@ README writes a cost difference that rounds to nothing as 0, not +0.
   docs/cluster.md gives what the option moves on burst's eight seeds.
 
 ### Fixed
+- The HPA's tolerance is tested as the controller tests it, against its two edges. `abs(ratio - 1) <= 0.1` put a
+  ratio of exactly 1.1 outside (`abs(1.1 - 1)` is just above 0.1), so 11 waiting on 10 pods added a pod where the
+  real controller holds. No committed dataset has a step on that edge; all regenerate as they were.
+- `iab verdict` refuses dispatches of different workloads, and dispatches whose paired seeds differ. One dispatch
+  of each of two ramps printed "better on every seed of every dispatch".
+- `iab recompare` with an unchanged model writes the same file. It moved each row's model blocks to the end, and
+  rewrote `runs.json` for 7 of the 12 committed comparisons with no number changed.
+- `iab report` on a comparison, and `iab recompare` or `iab verdict` on a dataset, say the directory is the other
+  kind and name the command that renders it. Each was a KeyError.
+- A workload file with a field of the wrong type (a null duration, a schedule that is no list of pairs, a size
+  given as a number) is refused by the field's name, not with a traceback. `"2"` and `true` are no numbers now.
+- A cluster run reads `STARTUP_S`, `MIN_REPLICAS`, `MAX_REPLICAS`, `DOWN_WINDOW_S` and `HORIZON_S` before the
+  replay, and an empty one is the default, as in the scripts. An empty or wrong one lost the run at its end.
+- README: the model's section said no controller on the cluster forecasts, one heading above the one that does.
 - `iab compare` simulated every cluster run on the workload it was given, whatever the run had replayed, and took
   medians over both dispatches when two were downloaded into one directory. Both are refused.
 - A difference in `iab compare`'s report that rounds to nothing printed as `-0`, `+0` or `-0.0 points`.

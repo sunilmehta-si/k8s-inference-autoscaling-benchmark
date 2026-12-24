@@ -286,6 +286,16 @@ def _job_manifest(seed: int, image: str, timeout_s: int) -> str:
     return (template.replace("${SEED}", str(seed)).replace("${IMAGE}", image).replace("${DEADLINE_S}", str(timeout_s)))
 
 
+def setting(name: str, default: float, kind: type = float):
+    """A setting the scripts were given through the environment, read as they read it: `${STARTUP_S:-45}` takes the
+    default for a variable that is unset or set to nothing."""
+    text = os.environ.get(name, "").strip()
+    try:
+        return kind(text) if text else kind(default)
+    except ValueError:
+        raise ValueError(f"{name} must be a number, not {text!r}") from None
+
+
 def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, image: str = "iab-client:dev",
                    runner: Runner = kubectl, period_s: float = SAMPLE_PERIOD_S) -> dict:
     """Replay the workload's trace for `seed` against the model servers, sampling the cluster as it goes.
@@ -295,6 +305,11 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
     from .workload import generate
 
     require_context(runner)
+    # what the scripts were told, so the simulation can be set up the same way; read before the run, not after it
+    config = {"startup_s": setting("STARTUP_S", 45), "min_replicas": setting("MIN_REPLICAS", 2, int),
+              "max_replicas": setting("MAX_REPLICAS", 32, int), "down_window_s": setting("DOWN_WINDOW_S", 300),
+              "workload": workload.name}
+    horizon_s = setting("HORIZON_S", config["startup_s"])
     trace = generate(workload, seed)
     runner(["-n", NS, "delete", "job", "client", "--ignore-not-found", "--wait=true"])
     configmap = runner(["-n", NS, "create", "configmap", "workload", f"--from-file=workload.json={workload_path}",
@@ -322,10 +337,7 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
     summary.update({"policy": spec.label, "seed": seed, "source": "cluster"})
     document = {
         "summary": summary,
-        # what the scripts were told, so the simulation can be set up the same way
-        "config": {"startup_s": float(os.environ.get("STARTUP_S", 45)), "min_replicas": int(os.environ.get("MIN_REPLICAS", 2)),
-                   "max_replicas": int(os.environ.get("MAX_REPLICAS", 32)), "down_window_s": float(os.environ.get("DOWN_WINDOW_S", 300)),
-                   "workload": workload.name},
+        "config": config,
         "client": client_summary(results),
         "sampling": {"samples": len(samples), "failures": collector.failures, "period_s": period_s},
         "timeline": [list(row) for row in run.timeline],
@@ -334,7 +346,7 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
     if forecasts is not None:
         # what the forecaster published through the run, on the same clock as the timeline
         document["forecasts"] = forecasts
-        document["config"]["horizon_s"] = float(os.environ.get("HORIZON_S", document["config"]["startup_s"]))
+        document["config"]["horizon_s"] = horizon_s
         # what the HPA read for the signal and for the forecast, every sample: which of the two set each decision
         names = sorted({name for _, read in collector.hpa_samples for name in read})
         document["hpa_metrics"] = {"columns": ["t", *names], "rows": [

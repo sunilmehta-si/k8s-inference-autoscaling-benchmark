@@ -18,6 +18,19 @@ class RatioTests(unittest.TestCase):
     def test_a_metric_inside_the_tolerance_changes_nothing(self):
         self.assertEqual(Hpa("concurrency").decide(obs(running=25), BOUNDS), 4)   # ratio 1.04
 
+    def test_a_ratio_exactly_at_the_edge_of_the_tolerance_changes_nothing(self):
+        # 11 waiting on 10 pods is a ratio of 1.1, which the controller's `ratio <= 1.0 + tolerance` holds. Measured as
+        # abs(1.1 - 1), which is 0.10000000000000009 in floating point, it was outside, and the model added an eleventh pod.
+        self.assertEqual(Hpa("queue").recommend(obs(ready=10, queued=11)), 10)
+        self.assertEqual(Hpa("queue").recommend(obs(ready=30, queued=33)), 30)
+        self.assertEqual(Hpa("utilization").recommend(obs(ready=25, running=132)), 25)   # 16.5 pods' slots / 25 / 0.6
+        self.assertEqual(Hpa("queue", external=True).recommend(obs(ready=8, pending=2, queued=11)), 10)
+        self.assertEqual(Hpa("queue").recommend(obs(ready=10, queued=9)), 10)            # the lower edge, 0.9
+        self.assertEqual(Hpa("queue").recommend(obs(ready=10, queued=12)), 12)           # and past the edge it still moves
+        ahead = Predictive("queue")
+        ahead.forecaster.update(0.0, 5.0)   # a flat forecast: the metric ahead is the metric now
+        self.assertEqual(ahead.predict(obs(ready=10, queued=11, arrival_rate=5.0)), 10)
+
     def test_a_metric_above_its_target_scales_up_by_the_ratio(self):
         self.assertEqual(Hpa("concurrency").decide(obs(running=32, queued=4), BOUNDS), 6)  # 36/4/6 = 1.5, ceil(1.5*4)
 

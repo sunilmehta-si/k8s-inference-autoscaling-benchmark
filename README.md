@@ -165,8 +165,9 @@ HPA on that signal with a forecast beside it: Holt's linear trend method on the 
 ahead, the signal's metric scaled by the rate's forecast growth, and never fewer pods than the HPA asks for, through the
 HPA's own bounds, windows and scale-up limit. [`results/predictive`](results/predictive) runs it beside the HPA, a warm
 pool of 12 pods and the cluster-like model on the burst and the four ramps, eight runs each (`make results-predictive`).
-The policy, its defaults and the dataset were fixed before the runs ([methodology](docs/methodology.md)). It is a model
-only: no controller on the cluster forecasts.
+The policy, its defaults and the dataset were fixed before the runs ([methodology](docs/methodology.md)). That dataset
+is the model; the forecasting controller that runs the policy beside the real HPA on the cluster is
+[below](#the-forecast-on-the-cluster).
 
 Goodput (the share of requests whose first token arrives within 2 s), median of eight runs:
 

@@ -23,6 +23,27 @@ def _specs(texts: list[str]):
         raise SystemExit(f"iab: {err}") from None
 
 
+def _dataset(directory: str) -> dict:
+    """A dataset's runs.json, as iab matrix wrote it. A comparison with the cluster is a runs.json and a README.md too,
+    in the next directory: given to the wrong command it is refused by name, not by the first field the command misses."""
+    doc = results.read(directory)
+    if not isinstance(doc, dict) or not {"workload", "policies", "runs", "demand", "timelines"} <= doc.keys():
+        other = isinstance(doc, dict) and "rows" in doc
+        raise ValueError(f"{directory} is not a dataset iab matrix wrote"
+                         + (": it is a comparison iab compare wrote, which iab recompare renders" if other else ""))
+    return doc
+
+
+def _comparison(directory: str) -> dict:
+    """A comparison's runs.json, as iab compare wrote it; a dataset is refused the same way."""
+    doc = compare.read(directory)
+    if not isinstance(doc, dict) or not {"workload", "rows"} <= doc.keys():
+        other = isinstance(doc, dict) and "runs" in doc
+        raise ValueError(f"{directory} is not a comparison iab compare wrote"
+                         + (": it is a dataset iab matrix wrote, which iab report renders" if other else ""))
+    return doc
+
+
 def cmd_policies(args) -> int:
     print("static-N                a fixed pool of N pods")
     for name, (_, target) in SIGNALS.items():
@@ -153,7 +174,7 @@ def cmd_compare(args) -> int:
 
 
 def cmd_recompare(args) -> int:
-    doc = compare.read(args.directory)
+    doc = _comparison(args.directory)
     w = workloads.load(args.workload)
     doc = compare.rebuild(doc, w)
     compare.write(args.directory, doc)
@@ -162,7 +183,7 @@ def cmd_recompare(args) -> int:
 
 
 def cmd_verdict(args) -> int:
-    docs = [compare.read(d) for d in args.directories]
+    docs = [_comparison(d) for d in args.directories]
     for key in args.metric:
         found = compare.verdict(docs, args.challenger, args.baseline, key)
         counts = "; ".join(f"better on {d['better']}, worse on {d['worse']} of {d['seeds']} seeds"
@@ -172,7 +193,7 @@ def cmd_verdict(args) -> int:
 
 
 def cmd_report(args) -> int:
-    results.render(args.directory, results.read(args.directory))
+    results.render(args.directory, _dataset(args.directory))
     print(f"rendered {Path(args.directory) / 'README.md'} and chart.svg")
     return 0
 

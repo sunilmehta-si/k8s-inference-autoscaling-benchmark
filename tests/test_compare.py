@@ -206,6 +206,22 @@ class RebuildTests(unittest.TestCase):
                 row[model] = {"goodput": -1.0}
         self.assertEqual(compare.rebuild(stale, SMOKE), doc)
 
+    def test_rebuild_with_an_unchanged_model_writes_the_same_file(self):
+        # It put the four models after the client and the events, so recomparing a comparison iab compare wrote moved
+        # every row's models: a diff of the whole file with no number changed.
+        doc = compare.build("T", SMOKE, [cluster_run(seed=1), cluster_run("predict-concurrency", seed=1)])
+        again = compare.rebuild(json.loads(json.dumps(doc)), SMOKE)
+        self.assertEqual(json.dumps(again, indent=1), json.dumps(doc, indent=1))
+        self.assertEqual([list(row) for row in again["rows"]], [list(row) for row in doc["rows"]])
+
+    def test_rebuild_adds_a_model_the_comparison_did_not_have(self):
+        doc = compare.build("T", SMOKE, [cluster_run()])
+        old = json.loads(json.dumps(doc))
+        del old["rows"][0]["simulation_scrape"]   # written before the fourth model existed
+        again = compare.rebuild(old, SMOKE)
+        self.assertEqual(again, doc)
+        self.assertEqual(list(again["rows"][0])[-1], "simulation_scrape")
+
     def test_rebuild_refuses_another_workload(self):
         doc = compare.build("T", SMOKE, [cluster_run()])
         with self.assertRaisesRegex(ValueError, "is of smoke"):
@@ -467,6 +483,22 @@ class VerdictTests(unittest.TestCase):
         copy = json.loads(json.dumps(one))
         with self.assertRaisesRegex(ValueError, "the same dispatch is given twice"):
             compare.verdict([one, copy], "predict-concurrency", "hpa-concurrency")
+
+    def test_dispatches_of_different_workloads_are_not_one_comparison(self):
+        # One dispatch of each ramp passed for two dispatches of one: on the committed runs the tail was "better on every
+        # seed of every dispatch" from a single dispatch of the 300 s ramp and a single one of the 120 s ramp.
+        docs = [compare.read(ROOT / "results/predictive-cluster" / ramp / "dispatch-1") for ramp in ("ramp-300", "ramp-120")]
+        with self.assertRaisesRegex(ValueError, r"different workloads \(ramp-120, ramp-300\)"):
+            compare.verdict(docs, "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")
+        same = [compare.read(ROOT / "results/predictive-cluster/ramp-300" / d) for d in ("dispatch-1", "dispatch-2")]
+        self.assertEqual(compare.verdict(same, "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")["verdict"],
+                         "better on every seed of every dispatch")
+
+    def test_dispatches_of_other_seeds_are_not_one_comparison(self):
+        first = self.dispatch([(0.89, 0.91), (0.90, 0.92), (0.90, 0.93)])
+        second = self.dispatch([(0.88, 0.90), (0.90, 0.95)])   # seed 3 has no run here: not "every seed of both"
+        with self.assertRaisesRegex(ValueError, r"not the same seeds in every dispatch \(1, 2, 3; 1, 2\)"):
+            compare.verdict([first, second], "predict-concurrency", "hpa-concurrency")
 
     def test_a_metric_with_no_better_direction_has_no_verdict(self):
         # More pods at the peak is not "better"; it used to be judged as if higher were better, and a misspelt metric

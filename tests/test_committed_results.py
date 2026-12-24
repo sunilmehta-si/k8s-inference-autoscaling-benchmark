@@ -1214,6 +1214,16 @@ class PredictiveClusterReadmeTests(unittest.TestCase):
         self.assertNotIn("so the predictive policy is not checked against the real thing", FLAT)
         self.assertIn("a forecasting controller that runs it beside the real HPA on the cluster", FLAT)
 
+    def test_the_model_section_does_not_say_the_cluster_has_no_forecaster(self):
+        # The section on the model's dataset still ended "It is a model only: no controller on the cluster forecasts",
+        # one heading above the cluster runs of the forecasting controller (deploy/forecaster.yaml, iab forecaster).
+        from inference_autoscaling_bench import forecaster
+        self.assertTrue(forecaster.CLUSTER_SIGNALS and (ROOT / "deploy/forecaster.yaml").exists())
+        self.assertNotIn("no controller on the cluster forecasts", FLAT)
+        self.assertNotIn("It is a model only", FLAT)
+        self.assertIn("That dataset is the model; the forecasting controller that runs the policy beside the real HPA on "
+                      "the cluster is [below](#the-forecast-on-the-cluster).", FLAT)
+
 
 class ShortAnswerClusterTests(unittest.TestCase):
     def test_the_short_answer_points_at_the_cluster_section_and_it_exists(self):

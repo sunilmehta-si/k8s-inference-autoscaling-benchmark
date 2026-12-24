@@ -208,7 +208,13 @@ def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodpu
         if runs in seen:
             raise ValueError("the same dispatch is given twice: a claim needs separate dispatches of the same seeds")
         seen.append(runs)
-    per_dispatch = []
+    # Dispatches of the same comparison: one workload, and below, the same seeds. One dispatch of each of two ramps is
+    # not two dispatches of either, and "every seed of every dispatch" cannot be said of a seed one dispatch never ran.
+    workloads = sorted({str(doc["workload"]["name"]) for doc in docs if isinstance(doc.get("workload"), dict)})
+    if len(workloads) > 1:
+        raise ValueError(f"the dispatches are of different workloads ({', '.join(workloads)}): a claim needs separate "
+                         "dispatches of the same comparison")
+    per_dispatch, judged = [], []
     for doc in docs:
         theirs = {r["seed"]: r["cluster"][key] for r in doc["rows"] if r["policy"] == challenger}
         ours = {r["seed"]: r["cluster"][key] for r in doc["rows"] if r["policy"] == baseline}
@@ -218,6 +224,11 @@ def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodpu
         better = sum((theirs[s] - ours[s]) * direction > 0 for s in seeds)
         worse = sum((theirs[s] - ours[s]) * direction < 0 for s in seeds)
         per_dispatch.append({"seeds": len(seeds), "better": better, "worse": worse})
+        judged.append(seeds)
+    if any(seeds != judged[0] for seeds in judged):
+        raise ValueError("not the same seeds in every dispatch ("
+                         + "; ".join(", ".join(map(str, seeds)) for seeds in judged)
+                         + f"): a claim needs {challenger} and {baseline} on the same seeds each time")
     if len(docs) < 2:
         result = "one dispatch: no claim"
     elif all(d["better"] == d["seeds"] for d in per_dispatch):
@@ -294,14 +305,15 @@ def build(title: str, workload: Workload, cluster_runs: list[dict]) -> dict:
 
 def rebuild(doc: dict, workload: Workload) -> dict:
     """The comparison with its models run again: the cluster's side is kept, the simulation's side is recomputed, so a
-    change to the model (or a new one) reaches a committed comparison without the cluster's raw runs."""
+    change to the model (or a new one) reaches a committed comparison without the cluster's raw runs. Each model goes
+    back where the row had it and a new one goes last, so an unchanged model writes the same file, byte for byte."""
     if doc["workload"]["name"] != workload.name:
         raise ValueError(f"the comparison is of {doc['workload']['name']}, not {workload.name}")
     rows = []
     for row in doc["rows"]:
         run = {"config": row["config"], "summary": {"policy": row["policy"], "seed": row["seed"]}}
-        kept = {k: v for k, v in row.items() if k not in MODELS}
-        rows.append({**kept, **models(run, workload)})
+        fresh = models(run, workload)
+        rows.append({**{k: fresh.get(k, v) for k, v in row.items()}, **fresh})
     return {**doc, "rows": rows}
 
 
