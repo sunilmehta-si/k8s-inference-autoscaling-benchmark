@@ -206,6 +206,22 @@ class RebuildTests(unittest.TestCase):
                 row[model] = {"goodput": -1.0}
         self.assertEqual(compare.rebuild(stale, SMOKE), doc)
 
+    def test_rebuild_with_an_unchanged_model_writes_the_same_file(self):
+        # It put the four models after the client and the events, so recomparing a comparison iab compare wrote moved
+        # every row's models: a diff of the whole file with no number changed.
+        doc = compare.build("T", SMOKE, [cluster_run(seed=1), cluster_run("predict-concurrency", seed=1)])
+        again = compare.rebuild(json.loads(json.dumps(doc)), SMOKE)
+        self.assertEqual(json.dumps(again, indent=1), json.dumps(doc, indent=1))
+        self.assertEqual([list(row) for row in again["rows"]], [list(row) for row in doc["rows"]])
+
+    def test_rebuild_adds_a_model_the_comparison_did_not_have(self):
+        doc = compare.build("T", SMOKE, [cluster_run()])
+        old = json.loads(json.dumps(doc))
+        del old["rows"][0]["simulation_scrape"]   # written before the fourth model existed
+        again = compare.rebuild(old, SMOKE)
+        self.assertEqual(again, doc)
+        self.assertEqual(list(again["rows"][0])[-1], "simulation_scrape")
+
     def test_rebuild_refuses_another_workload(self):
         doc = compare.build("T", SMOKE, [cluster_run()])
         with self.assertRaisesRegex(ValueError, "is of smoke"):

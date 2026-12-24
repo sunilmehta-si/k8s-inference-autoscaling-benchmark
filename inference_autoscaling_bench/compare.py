@@ -305,14 +305,15 @@ def build(title: str, workload: Workload, cluster_runs: list[dict]) -> dict:
 
 def rebuild(doc: dict, workload: Workload) -> dict:
     """The comparison with its models run again: the cluster's side is kept, the simulation's side is recomputed, so a
-    change to the model (or a new one) reaches a committed comparison without the cluster's raw runs."""
+    change to the model (or a new one) reaches a committed comparison without the cluster's raw runs. Each model goes
+    back where the row had it and a new one goes last, so an unchanged model writes the same file, byte for byte."""
     if doc["workload"]["name"] != workload.name:
         raise ValueError(f"the comparison is of {doc['workload']['name']}, not {workload.name}")
     rows = []
     for row in doc["rows"]:
         run = {"config": row["config"], "summary": {"policy": row["policy"], "seed": row["seed"]}}
-        kept = {k: v for k, v in row.items() if k not in MODELS}
-        rows.append({**kept, **models(run, workload)})
+        fresh = models(run, workload)
+        rows.append({**{k: fresh.get(k, v) for k, v in row.items()}, **fresh})
     return {**doc, "rows": rows}
 
 
