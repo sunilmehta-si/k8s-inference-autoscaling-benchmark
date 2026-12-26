@@ -29,7 +29,10 @@ def summarize(run: Run, workload: Workload) -> dict:
     windows: dict[int, list[float]] = {}
     for arrival, value in zip(run.arrival, run.ttft):
         windows.setdefault(int(arrival // HEALTH_WINDOW_S), []).append(value)
-    unhealthy = sum(HEALTH_WINDOW_S for values in windows.values() if percentile(sorted(values), 0.95) > slo)
+    # A duration that is not a whole number of windows ends with a shorter one, which counts for its own length: four
+    # unhealthy windows of a 37 s run are 37 s, not 40.
+    unhealthy = sum(max(0.0, min(HEALTH_WINDOW_S, run.duration_s - window * HEALTH_WINDOW_S))
+                    for window, values in windows.items() if percentile(sorted(values), 0.95) > slo)
     downs = [t for t, change in run.events if change < 0]
     ups = [t for t, change in run.events if change > 0]
     flaps = sum(1 for up in ups if any(up - FLAP_WINDOW_S <= down < up for down in downs))
