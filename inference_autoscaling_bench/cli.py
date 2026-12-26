@@ -221,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seed", type=int, default=1)
     p.set_defaults(func=cmd_run)
 
-    p = sub.add_parser("matrix", help="every policy on N seeded traces, written as results.json, README.md and chart.svg")
+    p = sub.add_parser("matrix", help="every policy on N seeded traces, written as runs.json, README.md and chart.svg")
     common(p)
     p.add_argument("--runs", type=int, default=8)
     p.add_argument("--out", required=True)
