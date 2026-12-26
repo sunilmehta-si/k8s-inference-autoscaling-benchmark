@@ -94,6 +94,14 @@ class ValidationTests(unittest.TestCase):
             with self.subTest(whole=whole), self.assertRaisesRegex(ValueError, "a workload is a JSON object"):
                 workload.from_dict(whole)
 
+    def test_a_name_that_is_not_text_is_refused(self):
+        # The name goes into every report and into the chart, which escapes it as text: a list reached html.escape and
+        # iab matrix ended in an AttributeError after it had written runs.json and README.md.
+        for name in (["burst"], 7, None, True, {"en": "burst"}, "", "  "):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "name must be a string that is not empty"):
+                workload.from_dict(spec(name=name))
+        self.assertEqual(workload.from_dict(spec(name="ramp 30")).name, "ramp 30")
+
     def test_whole_numbers_and_decimals_are_both_numbers(self):
         w = workload.from_dict(spec(duration_s=100.0, schedule=[[0, 1], [100.0, 2.5]], slo_ttft_s=2))
         self.assertEqual((w.duration_s, w.peak_rate, w.slo_ttft_s, w.prompt_max), (100.0, 2.5, 2.0, 1000))
