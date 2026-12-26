@@ -52,6 +52,24 @@ class MarkdownTests(unittest.TestCase):
         self.assertIn("| `a` | `a` | 2 | 45 s | 15 s |", self.text)
         self.assertIn("may grow to 8 pods", self.text)
 
+    def test_a_label_with_a_pipe_or_a_backtick_keeps_its_cell(self):
+        # A label is free text. A pipe in it split its cell in two, in a code span too, and every column after it in
+        # the three tables moved one to the right; a backtick ended the code span early.
+        rows = [row(label, s, ttft_p95_ms=p95) for label, p95 in (("p95|strict", 400.0), ("old`way", 900.0)) for s in (1, 2)]
+        d = doc(rows, labels=("p95|strict", "old`way"))
+        d["policies"][0]["text"] = "p95|strict=hpa-queue:target=2"
+        text = report.markdown(d)
+        cells = lambda line: len(line.replace("\\|", "").split("|"))   # noqa: E731 - an escaped pipe is not a cell's edge
+        tables = [l for l in text.splitlines() if l.startswith("|")]
+        for header in ("| Policy | Spec ", "| Metric | `", "| Metric | Policy "):
+            start = next(i for i, l in enumerate(tables) if l.startswith(header))
+            for line in tables[start + 2:start + 4]:
+                with self.subTest(line=line):
+                    self.assertEqual(cells(line), cells(tables[start]))
+        self.assertIn("| `p95\\|strict` | `p95\\|strict=hpa-queue:target=2` | 2 |", text)
+        self.assertIn("| `` old`way `` |", text)
+        self.assertIn("| TTFT p95 (ms) | `p95\\|strict` | `` old`way `` |", text)
+
     def test_cells_show_the_median_and_the_range_and_the_best_is_bold(self):
         line = next(l for l in self.text.splitlines() if l.startswith("| TTFT p95"))
         self.assertIn("**420 <sub>(410–430)</sub>**", line)       # a: median of 410, 420, 430

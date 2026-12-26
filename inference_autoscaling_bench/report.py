@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import statistics
 from pathlib import Path
 
@@ -71,6 +72,16 @@ def held(doc: dict, metric: str, direction: str) -> dict[str, list[str]]:
     return wins
 
 
+def _code(text: str) -> str:
+    """A label or a spec as a code span in a table cell. A label is free text: a pipe in it would split the cell, in a
+    code span too, so it is escaped, and a backtick would end the span, so the span is fenced with one more."""
+    escaped = text.replace("|", "\\|")
+    if "`" not in text:
+        return f"`{escaped}`"
+    fence = "`" * (max(len(run) for run in re.findall("`+", text)) + 1)
+    return f"{fence} {escaped} {fence}"
+
+
 def _cell(values: list[float], fmt, best: bool) -> str:
     median = statistics.median(values)
     lo, hi = min(values), max(values)
@@ -99,8 +110,8 @@ def markdown(doc: dict, workloads: str = "../../workloads") -> str:
     ]
     for p in doc["policies"]:
         minimum = p.get("min_replicas", doc["bounds"]["min_replicas"])
-        lines.append(f"| `{p['label']}` | `{p['text']}` | {minimum} | {p['startup_s']:g} s | {p.get('sync_s', 15.0):g} s |")
-    lines += ["", "| Metric | " + " | ".join(f"`{label}`" for label in labels) + " |", "|---|" + "---|" * len(labels)]
+        lines.append(f"| {_code(p['label'])} | {_code(p['text'])} | {minimum} | {p['startup_s']:g} s | {p.get('sync_s', 15.0):g} s |")
+    lines += ["", "| Metric | " + " | ".join(_code(label) for label in labels) + " |", "|---|" + "---|" * len(labels)]
     for key, name, fmt, direction in METRICS:
         medians = {label: statistics.median(table[label][s][key] for s in seeds) for label in labels}
         best = None
@@ -117,7 +128,7 @@ def markdown(doc: dict, workloads: str = "../../workloads") -> str:
     for key in HELD:
         name, direction = names[key]
         for policy, beaten in held(doc, key, direction).items():
-            lines.append(f"| {name} | `{policy}` | " + ", ".join(f"`{b}`" for b in beaten) + " |")
+            lines.append(f"| {name} | {_code(policy)} | " + ", ".join(_code(b) for b in beaten) + " |")
             rows += 1
     if not rows:
         lines.append("| none | | |")
