@@ -511,3 +511,10 @@ class VerdictTests(unittest.TestCase):
     def test_a_dispatch_without_the_pair_is_an_error(self):
         with self.assertRaises(ValueError):
             compare.verdict([{"rows": []}], "predict-concurrency", "hpa-concurrency")
+
+    def test_a_policy_against_itself_is_refused(self):
+        # --baseline left at its default with --challenger hpa-concurrency: every seed ties with itself, and the rule
+        # printed "not separable from the run-to-run spread" for two policies nobody had set against each other.
+        docs = [self.dispatch([(0.89, 0.91), (0.90, 0.92)]), self.dispatch([(0.88, 0.90), (0.9, 0.95)])]
+        with self.assertRaisesRegex(ValueError, "hpa-concurrency against itself"):
+            compare.verdict(docs, "hpa-concurrency", "hpa-concurrency")

@@ -58,6 +58,22 @@ README writes a cost difference that rounds to nothing as 0, not +0.
   content (vLLM does), or sent an event that is not a chunk (the request's thread died mid-result).
 - A cluster run's peak pods and longest queue were taken over every sample, before the start and after the end
   included; they are now taken over the workload, as its cost and scaling events are.
+- The unhealthy seconds of a run counted 10 s for its last window when the window was shorter: a 37 s run that
+  missed its target throughout was unhealthy for 40 s. No committed workload ends in a part window, so no result
+  changes.
+- A cluster run's sampling thread ended without a word on a failure outside a list of four (kubectl that could not
+  start, a Prometheus answer of another shape), and the last pod count was held to the end as the run's cost and
+  peak. Any failed sample is counted and the next is taken.
+- An HPA spec the controller refuses (`hpa-queue:target=0`, a bad window, tolerance or limit) is refused when it is
+  read. It was refused by its first run, after `iab run` had printed the policies before it.
+- A workload whose `name` is a list, a number or null is refused on load; `iab matrix` ended in an AttributeError in
+  the chart after writing `runs.json` and `README.md`. A size drawn past the largest float is the cap, not an
+  OverflowError.
+- `iab verdict` with one policy as challenger and baseline is refused; it printed "not separable from the run-to-run
+  spread".
+- A label with a pipe or a backtick keeps its cell in the report's tables.
+- `iab forecaster --port 99999` is refused in one line, and `iab --help` names the file a matrix writes,
+  `runs.json`.
 
 ## [0.9.0] - 2026-12-19
 

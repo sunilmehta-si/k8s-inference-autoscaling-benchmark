@@ -1,3 +1,4 @@
+import contextlib
 import unittest
 
 from inference_autoscaling_bench.forecaster import Arrivals, PodCount
@@ -486,6 +487,21 @@ class ServeTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+    def test_a_port_no_socket_has_is_refused_with_a_reason(self):
+        # bind() raises OverflowError for these, which iab does not catch: --port 99999 was a traceback.
+        import io
+        from inference_autoscaling_bench import cli
+        from inference_autoscaling_bench.forecaster import Controller, Forecaster, serve
+        controller = Controller("http://p:9090", Forecaster(), fetch=FakePrometheus({}), log=io.StringIO())
+        for port in (65536, 99999, -1):
+            with self.subTest(port=port), self.assertRaisesRegex(ValueError, f"port must be between 0 and 65535, not {port}"):
+                serve(controller, port, host="127.0.0.1")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["forecaster", "--port", "99999"]), 1)
+        self.assertIn("iab: the port must be between 0 and 65535, not 99999", err.getvalue())
 
 
 class NonFiniteTests(unittest.TestCase):

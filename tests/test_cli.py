@@ -49,6 +49,16 @@ class CommandTests(unittest.TestCase):
             self.assertIn("--runs must be at least 1", str(code))
             self.assertFalse(Path(tmp, "out").exists())
 
+    def test_the_help_names_the_files_a_matrix_writes(self):
+        # The help said results.json; the file is runs.json, as the README and iab report's own help say.
+        code, out, _ = run_cli("--help")
+        self.assertEqual(code, 0)
+        line = re.search(r"matrix\s+(every policy .*?chart\.svg)", " ".join(out.split())).group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(run_cli("matrix", SMOKE, "-p", "static-2", "--runs", "1", "--out", tmp)[0], 0)
+            written = sorted(path.name for path in Path(tmp).iterdir())
+        self.assertEqual(sorted(re.findall(r"[\w.]+\.(?:json|md|svg)", line)), written)
+
     def test_bounds_the_hpa_would_refuse_are_refused(self):
         for argv in (("--min-replicas", "5", "--max-replicas", "3"), ("--min-replicas", "0")):
             with self.subTest(argv=argv):

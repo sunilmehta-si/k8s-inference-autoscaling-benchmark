@@ -76,7 +76,7 @@ def prometheus_value(runner: Runner, query: str) -> float | None:
     try:
         result = json.loads(runner(["get", "--raw", path]))["data"]["result"]
         return float(result[0]["value"][1]) if result else 0.0
-    except (RuntimeError, ValueError, KeyError, IndexError):
+    except (RuntimeError, ValueError, KeyError, IndexError, TypeError):   # TypeError: an answer of another shape
         return None
 
 
@@ -129,14 +129,17 @@ class Collector:
     def _loop(self):
         while not self._stop.is_set():
             started = time.monotonic()
+            # Whatever a sample fails with, the next may succeed. An exception outside a list of expected ones (kubectl
+            # that could not be started is an OSError) ended the thread without a word, and the last count it had was
+            # held to the end of the workload as the run's cost and peak.
             try:
                 self.samples.append(take_sample(self.runner))
-            except (RuntimeError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired):
+            except Exception:   # noqa: BLE001
                 self.failures += 1
             if self.hpa:
                 try:
                     self.hpa_samples.append((time.time(), hpa_metrics(self.runner)))
-                except (RuntimeError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired):
+                except Exception:   # noqa: BLE001
                     pass   # the pod counts above are what a run needs; this is for reading it afterwards
             self._stop.wait(max(0.0, self.period_s - (time.monotonic() - started)))
 

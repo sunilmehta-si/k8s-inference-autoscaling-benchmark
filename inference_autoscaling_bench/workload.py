@@ -74,6 +74,10 @@ def from_dict(data: dict) -> Workload:
     missing = [key for key in REQUIRED if key not in data]
     if missing:
         raise ValueError(f"a workload needs {', '.join(missing)}")
+    # The name is written into every report and escaped as text in the chart; anything but text ended iab matrix in an
+    # AttributeError there, after runs.json and README.md were written.
+    if not isinstance(data["name"], str) or not data["name"].strip():
+        raise ValueError(f"name must be a string that is not empty, not {data['name']!r}"[:200])
     points = data["schedule"]
     pair = (list, tuple)
     if not isinstance(points, pair) or not all(isinstance(point, pair) and len(point) == 2 for point in points):
@@ -139,4 +143,8 @@ def generate(workload: Workload, seed: int) -> list[Request]:
 
 
 def _size(rng: Random, median: float, sigma: float, cap: int) -> int:
-    return max(1, min(cap, round(math.exp(math.log(median) + sigma * rng.normalvariate(0, 1)))))
+    try:
+        drawn = round(math.exp(math.log(median) + sigma * rng.normalvariate(0, 1)))
+    except OverflowError:   # a draw past the largest float, from a very wide spread or a huge median: past any cap
+        return cap
+    return max(1, min(cap, drawn))

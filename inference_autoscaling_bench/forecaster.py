@@ -273,6 +273,8 @@ class Controller:
 
 def serve(controller: Controller, port: int, host: str = "0.0.0.0") -> ThreadingHTTPServer:   # noqa: S104 - a pod
     """The /metrics page Prometheus scrapes and a /healthz for the probes, on a server the caller runs."""
+    if not 0 <= port <= 65535:   # bind() raises OverflowError for these, which no caller expects from a wrong setting
+        raise ValueError(f"the port must be between 0 and 65535, not {port}")
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - the standard library's name

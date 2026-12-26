@@ -106,6 +106,42 @@ class CollectorTests(unittest.TestCase):
         self.assertGreaterEqual(len(samples), 2)
 
 
+    def test_the_loop_outlives_a_sample_that_fails_in_a_way_nobody_listed(self):
+        # kubectl that cannot be started is an OSError, and a Prometheus answer of another shape a TypeError: neither was
+        # in the list, so the thread ended there and the last count it had was held to the end of the run as its cost.
+        fake = FakeKubectl(pods=[pod()])
+        original = fake.__call__
+        state = {"n": 0}
+
+        def flaky(args, input=None):
+            state["n"] += 1
+            if state["n"] == 1:
+                raise BlockingIOError(11, "Resource temporarily unavailable")
+            if state["n"] < 6 and args[:2] == ["get", "--raw"]:
+                return "null"
+            return original(args, input)
+        collector = cluster.Collector(flaky, period_s=0.05).start()
+        time.sleep(0.5)
+        samples = collector.stop()
+        self.assertEqual(collector.failures, 1)
+        self.assertGreaterEqual(len(samples), 3)
+        # the answer of another shape leaves the queue unknown and the pods known, as Prometheus being down does
+        self.assertEqual((samples[0].ready, samples[0].running, samples[0].waiting), (1, None, None))
+        self.assertEqual(samples[-1].running, 3.0)
+
+    def test_reading_the_hpa_outlives_an_answer_of_another_shape(self):
+        fake = FakeKubectl(pods=[pod()])
+        original = fake.__call__
+
+        def odd(args, input=None):
+            return json.dumps({"status": {"currentMetrics": [None]}}) if "hpa" in args else original(args, input)
+        collector = cluster.Collector(odd, period_s=0.05, hpa=True).start()
+        time.sleep(0.3)
+        samples = collector.stop()
+        self.assertGreaterEqual(len(samples), 3)
+        self.assertEqual((collector.failures, collector.hpa_samples), (0, []))
+
+
 def ok(index, ttft, e2e=None, arrival=0.0):
     return Result(index, arrival, 0.0, 100, 10, 200, ttft, e2e if e2e is not None else ttft + 1, 10, 100, 10)
 
