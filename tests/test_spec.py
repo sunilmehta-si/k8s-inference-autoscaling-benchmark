@@ -56,6 +56,16 @@ class ParseTests(unittest.TestCase):
             with self.subTest(spec=bad), self.assertRaisesRegex(ValueError, reason):
                 spec.parse(bad)
 
+    def test_a_setting_the_controller_refuses_is_refused_when_the_spec_is_read(self):
+        # Only a predict- spec was checked when it was read. An hpa-, keda- or external- one was refused by its first
+        # run: iab run printed the policies before it and then stopped, and iab matrix simulated them first.
+        for text, reason in (("hpa-queue:target=0", "target must be positive"), ("keda-queue:target=-2", "target"),
+                             ("hpa-concurrency:down=4000", "scale-down window"), ("external-queue:up_window=-1", "scale-up window"),
+                             ("hpa-rps:tolerance=-0.1", "tolerance"), ("keda-utilization:up_pods=0,up_percent=0", "scale-up limit"),
+                             ("slow=hpa-queue:up_pods=-4", "scale-up limit")):
+            with self.subTest(spec=text), self.assertRaisesRegex(ValueError, reason):
+                spec.parse(text)
+
     def test_nan_and_infinity_are_refused_wherever_a_number_goes(self):
         texts = [f"hpa-queue:{key}={value}" for key in ("target", "down", "up_window", "tolerance", "up_percent")
                  for value in ("nan", "inf", "-inf")]

@@ -133,6 +133,7 @@ def parse(text: str, base: Replica = Replica()) -> Spec:
         Predictive(signal, **arguments)   # refuse a bad horizon, alpha or beta when the spec is read, not mid-run
         return Spec(label, text, lambda: Predictive(signal, name=label, **arguments), replica, minimum, sync, pod_queues,
                     lag, scrape, starting_running)
+    Hpa(signal, external=external, **arguments)   # the same for a target, window, tolerance or limit the controller refuses
     return Spec(label, text, lambda: Hpa(signal, name=label, external=external, **arguments), replica, minimum, sync,
                 pod_queues, lag, scrape, starting_running)
 
