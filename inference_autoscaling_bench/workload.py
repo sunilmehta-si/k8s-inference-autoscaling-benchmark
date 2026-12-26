@@ -143,4 +143,8 @@ def generate(workload: Workload, seed: int) -> list[Request]:
 
 
 def _size(rng: Random, median: float, sigma: float, cap: int) -> int:
-    return max(1, min(cap, round(math.exp(math.log(median) + sigma * rng.normalvariate(0, 1)))))
+    try:
+        drawn = round(math.exp(math.log(median) + sigma * rng.normalvariate(0, 1)))
+    except OverflowError:   # a draw past the largest float, from a very wide spread or a huge median: past any cap
+        return cap
+    return max(1, min(cap, drawn))
