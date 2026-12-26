@@ -200,6 +200,8 @@ def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodpu
     direction has a verdict: more pods or more scaling events is neither better nor worse."""
     if key not in BETTER:
         raise ValueError(f"{key!r} has no better direction to judge; choose from {', '.join(BETTER)}")
+    if challenger == baseline:   # every seed ties with itself, which read as "not separable from the run-to-run spread"
+        raise ValueError(f"{challenger} against itself is no comparison: give a challenger and another baseline")
     direction = BETTER[key]
     seen = []
     for doc in docs:
