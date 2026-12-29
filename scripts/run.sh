@@ -20,8 +20,8 @@ case "$policy" in
 esac
 # Refuse what the cluster cannot run before anything is deployed: a signal with no manifest (the cluster has no rps
 # rule), options or a label (the scripts read none, so the run would carry a label it did not run), a pool that is not a
-# number.
-if [ -n "$signal" ]; then
+# number. The test is the policy's kind, not whether a signal was given: `hpa-` has none, and passed for a static pool.
+if [ "${policy%%-*}" != static ]; then
   manifests=deploy/$scaler; [ "$scaler" = external ] && manifests=deploy/hpa-external
   [ "$scaler" = predict ] && manifests=deploy/hpa-predict
   if [[ "$signal" == *[:=,]* ]] || [ ! -f "$manifests/$signal.yaml" ]; then
