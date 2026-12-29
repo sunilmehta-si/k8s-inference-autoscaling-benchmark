@@ -26,7 +26,7 @@ Each cell is the median of 8 runs, with the lowest and highest in brackets. Ever
 | Replica-seconds per good request <sub>lower is better</sub> | 2.60 <sub>(2.55–2.69)</sub> | 2.10 <sub>(2.04–2.16)</sub> | 2.11 <sub>(2.03–2.16)</sub> | 3.27 <sub>(2.39–5.21)</sub> | 1.90 <sub>(1.86–2.07)</sub> | **1.74 <sub>(1.61–2.20)</sub>** | 2.35 <sub>(2.23–2.49)</sub> | 2.30 <sub>(2.22–2.49)</sub> |
 | Mean replicas | 24.0 | 17.0 <sub>(16.7–17.3)</sub> | 17.3 <sub>(16.9–17.5)</sub> | 10.3 <sub>(9.8–10.9)</sub> | 12.1 <sub>(11.7–12.8)</sub> | 16.1 <sub>(15.0–19.0)</sub> | 18.5 <sub>(17.9–18.9)</sub> | 18.4 <sub>(18.1–18.8)</sub> |
 | Peak replicas | 24 | 32 | 32 <sub>(31–32)</sub> | 15 <sub>(14–16)</sub> | 18 <sub>(18–21)</sub> | 22 <sub>(18–31)</sub> | 32 | 32 |
-| Longest queue (requests) <sub>lower is better</sub> | **1** | 224 <sub>(154–367)</sub> | 196 <sub>(67–289)</sub> | 776 <sub>(687–811)</sub> | 551 <sub>(489–562)</sub> | 39 <sub>(20–101)</sub> | 376 <sub>(282–512)</sub> | 297 <sub>(274–512)</sub> |
+| Longest queue (requests) <sub>lower is better</sub> | **0** | 224 <sub>(154–367)</sub> | 196 <sub>(67–289)</sub> | 776 <sub>(687–811)</sub> | 551 <sub>(489–562)</sub> | 39 <sub>(20–101)</sub> | 376 <sub>(282–512)</sub> | 297 <sub>(273–512)</sub> |
 | Scale-ups | 0 | 6 <sub>(5–7)</sub> | 6 <sub>(5–7)</sub> | 7 <sub>(7–8)</sub> | 8 <sub>(7–8)</sub> | 2 <sub>(1–3)</sub> | 6 <sub>(5–6)</sub> | 6 <sub>(5–7)</sub> |
 | Scale-downs | 0 | 2 <sub>(2–4)</sub> | 4 <sub>(3–5)</sub> | 0 <sub>(0–1)</sub> | 2 <sub>(2–4)</sub> | 2 <sub>(1–4)</sub> | 4 <sub>(3–6)</sub> | 4 <sub>(2–5)</sub> |
 | Flaps (a scale-up within 120 s of a scale-down) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |

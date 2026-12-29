@@ -14,6 +14,17 @@ def run(rows, policy, replica=sim.Replica(), duration=60):
 
 
 class ServiceTimeTests(unittest.TestCase):
+    def test_a_request_that_starts_at_once_was_never_in_the_queue(self):
+        # The queue was measured with the arriving request in it and before it was given its slot, so a pool on which
+        # nobody waited reported a longest queue of 1.
+        w = tiny_workload()
+        for pod_queues in (False, True):
+            with self.subTest(pod_queues=pod_queues):
+                r = sim.simulate(trace((1.0, 100, 10), (2.0, 100, 10)), w, Static(1), sim.Replica(slots=2), pod_queues=pod_queues)
+                self.assertEqual((r.wait, r.max_queue), ([0.0, 0.0], 0))
+                r = sim.simulate(trace(*[(1.0, 100, 10)] * 5), w, Static(1), sim.Replica(slots=2), pod_queues=pod_queues)
+                self.assertEqual((sum(x > 0 for x in r.wait), r.max_queue), (3, 3))
+
     def test_one_request_on_an_idle_pod_takes_its_prefill_and_decode_time(self):
         r = run([(1.0, 400, 10)], Static(1))
         self.assertAlmostEqual(r.wait[0], 0.0)

@@ -210,8 +210,8 @@ def simulate(trace: list[Request], workload: Workload, policy: Policy, replica: 
         elif kind == _ARRIVAL:
             queue.append(payload)
             arrivals.append(now)
-            state["max_queue"] = max(state["max_queue"], queued())
             dispatch(now)
+            state["max_queue"] = max(state["max_queue"], queued())   # after a free slot has taken it: only who waits
         elif kind == _SCRAPE:
             if payload.state != "gone" and now <= duration:   # a pod is scraped from creation, ready or not, until it is gone
                 payload.sample = (payload.running, len(payload.waiting))
