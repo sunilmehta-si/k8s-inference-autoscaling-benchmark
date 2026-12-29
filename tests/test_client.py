@@ -94,6 +94,15 @@ class RunTests(unittest.TestCase):
                 self.assertIn("not a chat completion chunk", result.error)
                 self.assertIsNotNone(result.e2e_s)
 
+    def test_a_stream_cut_short_is_a_failure(self):
+        # A pod that is killed mid-answer closes the connection. Without chunked encoding that reads as the end of the
+        # stream, and 3 of the 40 tokens asked for were an answered request.
+        with FakeModelServer(chunks=3, cut=True) as server:
+            [result] = client.run(server.url, "m", trace((0.0, 5, 40)), lead_s=0.0)
+        self.assertEqual((result.status, result.output_chunks), (200, 3))
+        self.assertFalse(result.ok)
+        self.assertIn("ended before [DONE]", result.error)
+
     def test_a_non_http_endpoint_is_refused(self):
         with self.assertRaises(ValueError):
             client.run("https://example.com", "m", trace((0.0, 5, 1)))
