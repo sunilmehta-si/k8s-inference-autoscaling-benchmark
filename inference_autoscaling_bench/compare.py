@@ -285,6 +285,33 @@ def models(run: dict, workload: Workload) -> dict[str, dict]:
             "simulation_scrape": simulate_like(run, workload, pod_queues=True, scrape_s=SCRAPE_S)}
 
 
+SETTINGS = ("startup_s", "min_replicas", "max_replicas", "down_window_s")   # what a run's scripts were told, in its config
+
+
+def _different_setting(a: dict, b: dict, keys: tuple[str, ...] = SETTINGS) -> str | None:
+    """The first setting two runs' configs differ in, as "startup_s 20 and 60", or None. One a run does not record is
+    not a difference."""
+    for key in keys:
+        if key in a and key in b and a[key] != b[key]:
+            return f"{key} {a[key]:g} and {b[key]:g}"
+    return None
+
+
+def _refuse_mixed_settings(cluster_runs: list[dict]) -> None:
+    """The report gives a policy one startup and window for all of its seeds, and sets the paths of one signal against
+    each other as the same setup but for the path: runs that break either are not one comparison."""
+    first: dict[str, dict] = {}
+    for run in cluster_runs:
+        policy = run["summary"]["policy"]
+        for group in (policy, policy.partition("-")[2] if autoscaled(policy) else policy):
+            other = first.setdefault(group, run)
+            # A forecast's horizon is a setting of a predict- run alone, so only seeds of the same policy can differ in it.
+            found = _different_setting(other["config"], run["config"], SETTINGS + ("horizon_s",))
+            if found:
+                raise ValueError(f"{other['summary']['policy']} seed {other['summary']['seed']} and {policy} seed "
+                                 f"{run['summary']['seed']} had different settings: {found}. Compare them apart")
+
+
 def build(title: str, workload: Workload, cluster_runs: list[dict]) -> dict:
     # Each run records the workload it replayed. Set beside another workload's trace it is compared with a simulation of
     # requests it never sent, and every number in the report says so without a word.
@@ -292,8 +319,10 @@ def build(title: str, workload: Workload, cluster_runs: list[dict]) -> dict:
     if other:
         raise ValueError(f"cluster runs of {', '.join(map(str, other))} cannot be compared on {workload.name}: "
                          "give the workload they replayed")
+    cluster_runs = sorted(cluster_runs, key=lambda r: (r["summary"]["policy"], r["summary"]["seed"]))
+    _refuse_mixed_settings(cluster_runs)
     rows = []
-    for run in sorted(cluster_runs, key=lambda r: (r["summary"]["policy"], r["summary"]["seed"])):
+    for run in cluster_runs:
         summary = {k: v for k, v in run["summary"].items() if k not in ("policy", "seed", "source")}
         row = {"policy": run["summary"]["policy"], "seed": run["summary"]["seed"], "config": run["config"],
                "cluster": summary, **models(run, workload), "client": run["client"], "events": run["events"]}

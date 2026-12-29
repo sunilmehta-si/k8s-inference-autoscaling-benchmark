@@ -100,6 +100,24 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cluster runs of ramp-300 cannot be compared on smoke"):
             compare.build("T", SMOKE, [cluster_run(seed=2), run])
 
+    def test_runs_of_other_settings_are_refused_where_the_report_says_they_are_the_same(self):
+        # The report wrote one startup, the first seed's, over the medians of runs with 20 s and 60 s of it, and put a
+        # KEDA run with a 60 s scale-down window against an HPA run with 300 s as "a difference is the path".
+        other = cluster_run("keda-concurrency")
+        other["config"]["down_window_s"] = 60.0
+        for runs, reason in (([cluster_run(seed=1), cluster_run(seed=2, startup=60.0)],
+                              "hpa-concurrency seed 1 and hpa-concurrency seed 2 had different settings: startup_s 20 and 60"),
+                             ([cluster_run(), other],
+                              "hpa-concurrency seed 1 and keda-concurrency seed 1 had different settings: down_window_s 300 and 60")):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                compare.build("T", SMOKE, runs)
+
+    def test_policies_nothing_sets_against_each_other_may_differ_in_settings(self):
+        predict = cluster_run("predict-concurrency")
+        predict["config"]["horizon_s"] = 20.0   # recorded for a predict- run only
+        doc = compare.build("T", SMOKE, [cluster_run(), predict, cluster_run("static-4", startup=60.0)])
+        self.assertEqual(len(doc["rows"]), 3)
+
 
 class LoadTests(unittest.TestCase):
     def test_only_cluster_runs_are_loaded(self):
