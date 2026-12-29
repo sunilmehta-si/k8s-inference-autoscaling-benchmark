@@ -502,6 +502,15 @@ class VerdictTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "the same dispatch is given twice"):
             compare.verdict([one, copy], "predict-concurrency", "hpa-concurrency")
 
+    def test_the_same_runs_beside_another_policy_are_not_a_second_dispatch(self):
+        # The copy was looked for over every row, so the same runs compared once more with a static pool beside them
+        # passed for a second dispatch, and one dispatch's luck for a claim.
+        one = compare.read(ROOT / "results/predictive-cluster/ramp-300/dispatch-1")
+        again = json.loads(json.dumps(one))
+        again["rows"].append({**again["rows"][0], "policy": "static-24"})
+        with self.assertRaisesRegex(ValueError, "the same dispatch is given twice"):
+            compare.verdict([one, again], "predict-concurrency", "hpa-concurrency")
+
     def test_dispatches_of_different_workloads_are_not_one_comparison(self):
         # One dispatch of each ramp passed for two dispatches of one: on the committed runs the tail was "better on every
         # seed of every dispatch" from a single dispatch of the 300 s ramp and a single one of the 120 s ramp.

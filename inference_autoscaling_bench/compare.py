@@ -206,7 +206,9 @@ def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodpu
     seen = []
     for doc in docs:
         # The same runs given twice (one directory named twice, or a copy) would pass the rule with one dispatch's luck.
-        runs = sorted((r["policy"], r["seed"], json.dumps(r["cluster"], sort_keys=True)) for r in doc["rows"])
+        # Only the two policies judged count: the same runs beside a third policy are still the same runs.
+        runs = sorted((r["policy"], r["seed"], json.dumps(r["cluster"], sort_keys=True)) for r in doc["rows"]
+                      if r["policy"] in (challenger, baseline))
         if runs in seen:
             raise ValueError("the same dispatch is given twice: a claim needs separate dispatches of the same seeds")
         seen.append(runs)
