@@ -380,7 +380,7 @@ def markdown(doc: dict, workloads: str = "../../workloads") -> str:
     w = doc["workload"]
     policies = sorted({r["policy"] for r in doc["rows"]})
     lines = [f"## {doc['title']}", "",
-             f"Workload [{w['name']}]({workloads}/{w['name']}.json), {w['duration_s'] / 60:.0f} minutes, objective a first token within "
+             f"Workload [{w['name']}]({workloads}/{w['name']}.json), {report.minutes(w['duration_s'])} minutes, objective a first token within "
              f"{w['slo_ttft_s']:g} s. Each seed is one run on a kind cluster (the real Horizontal Pod Autoscaler, Prometheus and "
              "prometheus-adapter, simulated vLLM pods) and four runs of the simulation on the same trace with the same settings: "
              "one with a single shared queue; one with a queue per pod, each request sent to a random ready pod when it "
