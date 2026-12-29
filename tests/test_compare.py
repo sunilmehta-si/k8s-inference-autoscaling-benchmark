@@ -245,6 +245,16 @@ class RebuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "is of smoke"):
             compare.rebuild(doc, workload.load(ROOT / "workloads/burst.json"))
 
+    def test_rebuild_refuses_the_workload_with_another_objective_or_duration(self):
+        # The models were judged by the file's new objective beside a cluster judged by the old one, under a header that
+        # still gave the old one.
+        from dataclasses import replace
+        doc = compare.build("T", SMOKE, [cluster_run()])
+        for changed, reason in ((replace(SMOKE, slo_ttft_s=0.5), "slo_ttft_s 2, and the workload given has 0.5"),
+                                (replace(SMOKE, duration_s=90.0), "duration_s 60, and the workload given has 90")):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                compare.rebuild(doc, changed)
+
     def test_the_recompare_command_rewrites_the_results_and_the_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"

@@ -349,6 +349,10 @@ def rebuild(doc: dict, workload: Workload) -> dict:
     back where the row had it and a new one goes last, so an unchanged model writes the same file, byte for byte."""
     if doc["workload"]["name"] != workload.name:
         raise ValueError(f"the comparison is of {doc['workload']['name']}, not {workload.name}")
+    for key in ("duration_s", "slo_ttft_s"):   # the cluster's side was measured over, and judged by, the recorded ones
+        if key in doc["workload"] and doc["workload"][key] != getattr(workload, key):
+            raise ValueError(f"the comparison's {workload.name} has {key} {doc['workload'][key]:g}, and the workload given "
+                             f"has {getattr(workload, key):g}: the cluster's runs were measured with the first")
     rows = []
     for row in doc["rows"]:
         run = {"config": row["config"], "summary": {"policy": row["policy"], "seed": row["seed"]}}
