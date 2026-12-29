@@ -23,6 +23,7 @@ CONTEXT = "kind-iab"
 NS = "iab"
 MONITORING_NS = "monitoring"
 SAMPLE_PERIOD_S = 5.0
+KUBECTL_TIMEOUT_S = 120
 FAILED_LATENCY_S = 3600.0   # a request that got no answer counts as having waited this long: far outside any objective
 
 
@@ -30,7 +31,10 @@ Runner = Callable[..., str]   # runner(args, input=None) -> stdout
 
 
 def kubectl(args: list[str], input: str | None = None) -> str:
-    done = subprocess.run(["kubectl", *args], input=input, capture_output=True, text=True, timeout=120)
+    try:
+        done = subprocess.run(["kubectl", *args], input=input, capture_output=True, text=True, timeout=KUBECTL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:   # neither a RuntimeError nor an OSError, so no caller expects it
+        raise RuntimeError(f"kubectl {' '.join(args[:4])} did not answer within {KUBECTL_TIMEOUT_S} s") from None
     if done.returncode != 0:
         raise RuntimeError(f"kubectl {' '.join(args[:4])} failed: {done.stderr.strip()[:300]}")
     return done.stdout

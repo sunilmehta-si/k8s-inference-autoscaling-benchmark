@@ -1,4 +1,5 @@
 import json
+import subprocess
 import time
 import unittest
 
@@ -50,6 +51,20 @@ class GuardTests(unittest.TestCase):
             raise RuntimeError("no kubeconfig")
         with self.assertRaisesRegex(RuntimeError, "refusing to run"):
             cluster.require_context(broken)
+
+
+class KubectlTests(unittest.TestCase):
+    def test_a_kubectl_that_hangs_is_a_failed_call_like_any_other(self):
+        # subprocess's TimeoutExpired is neither a RuntimeError nor an OSError: it went past everything that handles a
+        # kubectl that failed.
+        from unittest import mock
+        hang = mock.Mock(side_effect=subprocess.TimeoutExpired(["kubectl"], 120))
+        with mock.patch.object(cluster.subprocess, "run", hang):
+            with self.assertRaisesRegex(RuntimeError, "kubectl -n iab get job did not answer within 120 s"):
+                cluster.kubectl(["-n", "iab", "get", "job", "client"])
+            self.assertIsNone(cluster.prometheus_value(cluster.kubectl, "sum(x)"))   # unknown, with the pods still counted
+            with self.assertRaisesRegex(RuntimeError, "refusing to run"):
+                cluster.require_context(cluster.kubectl)
 
 
 class CountTests(unittest.TestCase):
