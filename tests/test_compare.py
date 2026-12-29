@@ -521,6 +521,19 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(compare.verdict(same, "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")["verdict"],
                          "better on every seed of every dispatch")
 
+    def test_dispatches_with_other_settings_are_not_one_comparison(self):
+        # Pods that start in 20 s in one dispatch and in 45 s in the other are two experiments, one dispatch each.
+        first, second = (compare.read(ROOT / "results/predictive-cluster/ramp-300" / d) for d in ("dispatch-1", "dispatch-2"))
+        for row in second["rows"]:
+            row["config"]["startup_s"] = 20.0
+        with self.assertRaisesRegex(ValueError, "different settings: startup_s 45 and 20"):
+            compare.verdict([first, second], "predict-concurrency", "hpa-concurrency")
+        # What another policy of the dispatch was run with is not judged.
+        second = compare.read(ROOT / "results/predictive-cluster/ramp-300/dispatch-2")
+        second["rows"].append({**second["rows"][0], "policy": "static-24", "config": {"startup_s": 20.0}})
+        self.assertEqual(compare.verdict([first, second], "predict-concurrency", "hpa-concurrency")["verdict"],
+                         "better on every seed of every dispatch")
+
     def test_dispatches_of_other_seeds_are_not_one_comparison(self):
         first = self.dispatch([(0.89, 0.91), (0.90, 0.92), (0.90, 0.93)])
         second = self.dispatch([(0.88, 0.90), (0.90, 0.95)])   # seed 3 has no run here: not "every seed of both"
