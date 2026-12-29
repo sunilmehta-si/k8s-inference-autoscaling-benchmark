@@ -172,6 +172,9 @@ def build_run(policy: str, workload: Workload, trace: list[Request], results: li
     ttft = [r.ttft_s if r.ok else FAILED_LATENCY_S for r in results]
     latency = [r.e2e_s if r.ok and r.e2e_s is not None else FAILED_LATENCY_S for r in results]
     ordered = sorted(samples, key=lambda s: s.t)
+    if not ordered or ordered[0].t - start_epoch > workload.duration_s:
+        raise RuntimeError("no sample of the pods was taken before the workload ended: the run's cost, peak and scaling "
+                           "events are not known")
     timeline, events, replica_seconds, peak, max_queue = [], [], 0.0, 0, 0
     previous = None
     at_start = None   # the latest sample before the workload starts: its counts hold into it
@@ -191,6 +194,8 @@ def build_run(policy: str, workload: Workload, trace: list[Request], results: li
                 replica_seconds += (hi - lo) * previous[1]   # a count holds until the next sample sees a change
             if sample.desired != previous[2] and 0 <= t <= workload.duration_s:
                 events.append((round(t, 1), sample.desired - previous[2]))
+        elif t > 0:
+            replica_seconds += t * existing   # the first count known holds back to the start, as the last holds to the end
         previous = (t, existing, sample.desired)
     if previous is not None and previous[0] < workload.duration_s:
         replica_seconds += (workload.duration_s - max(previous[0], 0.0)) * previous[1]

@@ -207,6 +207,18 @@ class BuildRunTests(unittest.TestCase):
         run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 3), sample(1020, 3)])
         self.assertAlmostEqual(run.replica_seconds, 3 * 60)
 
+    def test_the_first_sample_holds_back_to_the_start_of_the_workload(self):
+        # The samples before it failed: 3 pods seen first at 20 s cost nothing for the 20 s before.
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1020, 3), sample(1060, 3)])
+        self.assertAlmostEqual(run.replica_seconds, 3 * 60)
+
+    def test_a_run_nobody_sampled_is_refused_not_free(self):
+        # Every sample failed, or the first that worked was after the end: the run cost 0 replica-seconds with a peak of
+        # 0 pods, and beat every other run on cost.
+        for samples in ([], [sample(1075, 4)]):
+            with self.subTest(samples=len(samples)), self.assertRaisesRegex(RuntimeError, "no sample of the pods"):
+                self.build([ok(i, 0.1) for i in range(3)], samples)
+
     def test_samples_after_the_workload_ends_do_not_add_cost(self):
         run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 3), sample(1060, 3), sample(1090, 20)])
         self.assertAlmostEqual(run.replica_seconds, 3 * 60)
