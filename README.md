@@ -93,7 +93,7 @@ iab run workloads/burst.json -p static-24 -p hpa-concurrency -p hpa-queue
 iab run workloads/ramp-300.json -p hpa-concurrency -p predict-concurrency   # react, or scale ahead of the load
 iab matrix workloads/burst.json --runs 8 --out /tmp/mine -p hpa-concurrency -p "slow=hpa-concurrency:startup=120"
 make test                                                              # the unit tests
-make results                                                           # regenerate every dataset; git diff shows any change
+make results                                                           # the seven datasets of the short answer; git diff shows any change
 make results-predictive                                                # the predictive dataset, also checked in CI
 make results-predictive-cluster-model                                  # the model's prediction for the cluster, also checked in CI
 iab verdict results/predictive-cluster/ramp-300/dispatch-*             # the claim rule over the cluster's dispatches

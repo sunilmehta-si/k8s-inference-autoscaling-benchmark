@@ -318,6 +318,21 @@ class PolicyDocsTests(unittest.TestCase):
         self.assertIn("refuses any kubectl context but `kind-iab`", text)
 
 
+class MakeTargetDocsTests(unittest.TestCase):
+    def test_a_change_to_the_model_is_told_every_target_that_holds_its_numbers(self):
+        # `make results` was documented as every dataset. It is the seven with one shared queue: a change to a policy that
+        # followed the page left the pod queue, ramp, KEDA and predictive datasets as the old model gave them.
+        makefile = (ROOT / "Makefile").read_text()
+        targets = re.findall(r"^(results[\w-]*):", makefile, re.M)
+        self.assertEqual(len(targets), 6)
+        contributing = (ROOT / "CONTRIBUTING.md").read_text()
+        [command] = re.findall(r"^make (results results-.*)$", contributing, re.M)
+        self.assertEqual(sorted(command.split()), sorted(targets))
+        self.assertIn("iab recompare", contributing)
+        for text in (makefile, contributing, (ROOT / "README.md").read_text()):
+            self.assertNotRegex(text, r"regenerate every (committed )?dataset")
+
+
 class QuickStartVerdictTests(unittest.TestCase):
     def test_the_quick_starts_verdict_line_runs_as_the_shell_expands_it(self):
         readme = (ROOT / "README.md").read_text()
