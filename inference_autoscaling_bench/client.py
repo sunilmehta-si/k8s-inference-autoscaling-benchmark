@@ -80,12 +80,14 @@ def _send(host: str, port: int, base: str, request: Request, model: str, start: 
             result.error = resp.read(300).decode(errors="replace").strip() or resp.reason
             result.e2e_s = round(time.monotonic() - sent, 4)
             return
+        done = False
         for raw in resp:
             line = raw.strip()
             if not line.startswith(b"data:"):
                 continue
             data = line[5:].strip()
             if data == b"[DONE]":
+                done = True
                 break
             chunk = json.loads(data)
             # Anything but an object, or choices or deltas that are not objects, would raise inside this thread and leave the
@@ -113,6 +115,10 @@ def _send(host: str, port: int, base: str, request: Request, model: str, start: 
         result.e2e_s = round(time.monotonic() - sent, 4)
         if result.ttft_s is None and result.error is None:
             result.error = "the stream ended without a content chunk"
+        elif not done and result.error is None:
+            # A connection closed mid-answer is an ordinary end of file unless the response is chunked. Every
+            # OpenAI-compatible server ends a whole answer with [DONE], so a stream without it was cut short.
+            result.error = f"the stream ended before [DONE], after {result.output_chunks} content chunks"
     except (OSError, http.client.HTTPException, ValueError, socket.timeout) as exc:
         result.status = 0 if result.status in (0, 200) else result.status
         result.error = f"{type(exc).__name__}: {exc}"[:300]

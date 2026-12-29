@@ -72,6 +72,11 @@ def held(doc: dict, metric: str, direction: str) -> dict[str, list[str]]:
     return wins
 
 
+def minutes(seconds: float) -> str:
+    """A duration in minutes, to a tenth where it is not a whole number of them: 930 s is 15.5, not 16."""
+    return f"{seconds / 60:.1f}".removesuffix(".0")
+
+
 def _code(text: str) -> str:
     """A label or a spec as a code span in a table cell. A label is free text: a pipe in it would split the cell, in a
     code span too, so it is escaped, and a backtick would end the span, so the span is fenced with one more."""
@@ -98,7 +103,7 @@ def markdown(doc: dict, workloads: str = "../../workloads") -> str:
     lines = [
         f"## {doc['title']}",
         "",
-        f"Workload [{w['name']}]({workloads}/{w['name']}.json): {w['duration_s'] / 60:.0f} minutes, about {requests:,.0f} requests "
+        f"Workload [{w['name']}]({workloads}/{w['name']}.json): {minutes(w['duration_s'])} minutes, about {requests:,.0f} requests "
         f"in a run. The objective is a first token within {w['slo_ttft_s']:g} s. A pool may grow to "
         f"{doc['bounds']['max_replicas']} pods.",
         "",

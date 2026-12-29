@@ -111,7 +111,7 @@ class RunScriptTests(unittest.TestCase):
 
     def test_a_policy_the_cluster_cannot_run_is_refused_before_anything_is_deployed(self):
         for policy in ("hpa-rps", "keda-rps", "external-gpu", "hpa-concurrency:target=3", "slow=hpa-queue", "static-2x",
-                       "static-0", "static-x"):
+                       "static-0", "static-x", "hpa-", "predict-"):
             with self.subTest(policy=policy):
                 result, calls = self.run_script(policy)
                 self.assertEqual(result.returncode, 1)

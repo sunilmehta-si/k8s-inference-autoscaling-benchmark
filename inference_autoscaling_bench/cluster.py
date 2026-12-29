@@ -23,6 +23,7 @@ CONTEXT = "kind-iab"
 NS = "iab"
 MONITORING_NS = "monitoring"
 SAMPLE_PERIOD_S = 5.0
+KUBECTL_TIMEOUT_S = 120
 FAILED_LATENCY_S = 3600.0   # a request that got no answer counts as having waited this long: far outside any objective
 
 
@@ -30,7 +31,10 @@ Runner = Callable[..., str]   # runner(args, input=None) -> stdout
 
 
 def kubectl(args: list[str], input: str | None = None) -> str:
-    done = subprocess.run(["kubectl", *args], input=input, capture_output=True, text=True, timeout=120)
+    try:
+        done = subprocess.run(["kubectl", *args], input=input, capture_output=True, text=True, timeout=KUBECTL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:   # neither a RuntimeError nor an OSError, so no caller expects it
+        raise RuntimeError(f"kubectl {' '.join(args[:4])} did not answer within {KUBECTL_TIMEOUT_S} s") from None
     if done.returncode != 0:
         raise RuntimeError(f"kubectl {' '.join(args[:4])} failed: {done.stderr.strip()[:300]}")
     return done.stdout
@@ -168,6 +172,9 @@ def build_run(policy: str, workload: Workload, trace: list[Request], results: li
     ttft = [r.ttft_s if r.ok else FAILED_LATENCY_S for r in results]
     latency = [r.e2e_s if r.ok and r.e2e_s is not None else FAILED_LATENCY_S for r in results]
     ordered = sorted(samples, key=lambda s: s.t)
+    if not ordered or ordered[0].t - start_epoch > workload.duration_s:
+        raise RuntimeError("no sample of the pods was taken before the workload ended: the run's cost, peak and scaling "
+                           "events are not known")
     timeline, events, replica_seconds, peak, max_queue = [], [], 0.0, 0, 0
     previous = None
     at_start = None   # the latest sample before the workload starts: its counts hold into it
@@ -187,6 +194,8 @@ def build_run(policy: str, workload: Workload, trace: list[Request], results: li
                 replica_seconds += (hi - lo) * previous[1]   # a count holds until the next sample sees a change
             if sample.desired != previous[2] and 0 <= t <= workload.duration_s:
                 events.append((round(t, 1), sample.desired - previous[2]))
+        elif t > 0:
+            replica_seconds += t * existing   # the first count known holds back to the start, as the last holds to the end
         previous = (t, existing, sample.desired)
     if previous is not None and previous[0] < workload.duration_s:
         replica_seconds += (workload.duration_s - max(previous[0], 0.0)) * previous[1]
@@ -281,11 +290,11 @@ def parse_forecaster_log(log: str, start_epoch: float, signal: str) -> tuple[lis
 
 def write(path: str | Path, document: dict) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(document, indent=1) + "\n")
+    Path(path).write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
 
 
 def _job_manifest(seed: int, image: str, timeout_s: int) -> str:
-    template = (Path(__file__).resolve().parent.parent / "deploy" / "client.yaml").read_text()
+    template = (Path(__file__).resolve().parent.parent / "deploy" / "client.yaml").read_text(encoding="utf-8")
     return (template.replace("${SEED}", str(seed)).replace("${IMAGE}", image).replace("${DEADLINE_S}", str(timeout_s)))
 
 

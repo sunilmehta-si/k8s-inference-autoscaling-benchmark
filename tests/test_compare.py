@@ -100,6 +100,24 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cluster runs of ramp-300 cannot be compared on smoke"):
             compare.build("T", SMOKE, [cluster_run(seed=2), run])
 
+    def test_runs_of_other_settings_are_refused_where_the_report_says_they_are_the_same(self):
+        # The report wrote one startup, the first seed's, over the medians of runs with 20 s and 60 s of it, and put a
+        # KEDA run with a 60 s scale-down window against an HPA run with 300 s as "a difference is the path".
+        other = cluster_run("keda-concurrency")
+        other["config"]["down_window_s"] = 60.0
+        for runs, reason in (([cluster_run(seed=1), cluster_run(seed=2, startup=60.0)],
+                              "hpa-concurrency seed 1 and hpa-concurrency seed 2 had different settings: startup_s 20 and 60"),
+                             ([cluster_run(), other],
+                              "hpa-concurrency seed 1 and keda-concurrency seed 1 had different settings: down_window_s 300 and 60")):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                compare.build("T", SMOKE, runs)
+
+    def test_policies_nothing_sets_against_each_other_may_differ_in_settings(self):
+        predict = cluster_run("predict-concurrency")
+        predict["config"]["horizon_s"] = 20.0   # recorded for a predict- run only
+        doc = compare.build("T", SMOKE, [cluster_run(), predict, cluster_run("static-4", startup=60.0)])
+        self.assertEqual(len(doc["rows"]), 3)
+
 
 class LoadTests(unittest.TestCase):
     def test_only_cluster_runs_are_loaded(self):
@@ -226,6 +244,16 @@ class RebuildTests(unittest.TestCase):
         doc = compare.build("T", SMOKE, [cluster_run()])
         with self.assertRaisesRegex(ValueError, "is of smoke"):
             compare.rebuild(doc, workload.load(ROOT / "workloads/burst.json"))
+
+    def test_rebuild_refuses_the_workload_with_another_objective_or_duration(self):
+        # The models were judged by the file's new objective beside a cluster judged by the old one, under a header that
+        # still gave the old one.
+        from dataclasses import replace
+        doc = compare.build("T", SMOKE, [cluster_run()])
+        for changed, reason in ((replace(SMOKE, slo_ttft_s=0.5), "slo_ttft_s 2, and the workload given has 0.5"),
+                                (replace(SMOKE, duration_s=90.0), "duration_s 60, and the workload given has 90")):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                compare.rebuild(doc, changed)
 
     def test_the_recompare_command_rewrites_the_results_and_the_report(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -484,6 +512,15 @@ class VerdictTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "the same dispatch is given twice"):
             compare.verdict([one, copy], "predict-concurrency", "hpa-concurrency")
 
+    def test_the_same_runs_beside_another_policy_are_not_a_second_dispatch(self):
+        # The copy was looked for over every row, so the same runs compared once more with a static pool beside them
+        # passed for a second dispatch, and one dispatch's luck for a claim.
+        one = compare.read(ROOT / "results/predictive-cluster/ramp-300/dispatch-1")
+        again = json.loads(json.dumps(one))
+        again["rows"].append({**again["rows"][0], "policy": "static-24"})
+        with self.assertRaisesRegex(ValueError, "the same dispatch is given twice"):
+            compare.verdict([one, again], "predict-concurrency", "hpa-concurrency")
+
     def test_dispatches_of_different_workloads_are_not_one_comparison(self):
         # One dispatch of each ramp passed for two dispatches of one: on the committed runs the tail was "better on every
         # seed of every dispatch" from a single dispatch of the 300 s ramp and a single one of the 120 s ramp.
@@ -492,6 +529,19 @@ class VerdictTests(unittest.TestCase):
             compare.verdict(docs, "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")
         same = [compare.read(ROOT / "results/predictive-cluster/ramp-300" / d) for d in ("dispatch-1", "dispatch-2")]
         self.assertEqual(compare.verdict(same, "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")["verdict"],
+                         "better on every seed of every dispatch")
+
+    def test_dispatches_with_other_settings_are_not_one_comparison(self):
+        # Pods that start in 20 s in one dispatch and in 45 s in the other are two experiments, one dispatch each.
+        first, second = (compare.read(ROOT / "results/predictive-cluster/ramp-300" / d) for d in ("dispatch-1", "dispatch-2"))
+        for row in second["rows"]:
+            row["config"]["startup_s"] = 20.0
+        with self.assertRaisesRegex(ValueError, "different settings: startup_s 45 and 20"):
+            compare.verdict([first, second], "predict-concurrency", "hpa-concurrency")
+        # What another policy of the dispatch was run with is not judged.
+        second = compare.read(ROOT / "results/predictive-cluster/ramp-300/dispatch-2")
+        second["rows"].append({**second["rows"][0], "policy": "static-24", "config": {"startup_s": 20.0}})
+        self.assertEqual(compare.verdict([first, second], "predict-concurrency", "hpa-concurrency")["verdict"],
                          "better on every seed of every dispatch")
 
     def test_dispatches_of_other_seeds_are_not_one_comparison(self):

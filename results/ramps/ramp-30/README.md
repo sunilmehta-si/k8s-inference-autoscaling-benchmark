@@ -1,6 +1,6 @@
 ## A ramp from 3 to 20 requests per second over 30 s
 
-Workload [ramp-30](../../../workloads/ramp-30.json): 16 minutes, about 8,383 requests in a run. The objective is a first token within 2 s. A pool may grow to 32 pods.
+Workload [ramp-30](../../../workloads/ramp-30.json): 15.5 minutes, about 8,383 requests in a run. The objective is a first token within 2 s. A pool may grow to 32 pods.
 
 Each cell is the median of 8 runs, with the lowest and highest in brackets. Every policy replays the same seeded trace in each run; the seeds differ between runs.
 
@@ -22,7 +22,7 @@ Each cell is the median of 8 runs, with the lowest and highest in brackets. Ever
 | Replica-seconds per good request <sub>lower is better</sub> | 2.66 <sub>(2.62–2.76)</sub> | **2.50 <sub>(2.46–2.56)</sub>** | 3.47 <sub>(2.85–3.56)</sub> | 3.31 <sub>(3.15–3.44)</sub> |
 | Mean replicas | 24.0 | 17.8 <sub>(17.7–18.3)</sub> | 18.0 <sub>(17.6–18.7)</sub> | 20.9 <sub>(20.1–21.1)</sub> |
 | Peak replicas | 24 | 32 | 32 | 32 |
-| Longest queue (requests) <sub>lower is better</sub> | **1** | 597 <sub>(508–668)</sub> | 901 <sub>(427–986)</sub> | 946 <sub>(733–1,022)</sub> |
+| Longest queue (requests) <sub>lower is better</sub> | **0** | 597 <sub>(508–668)</sub> | 901 <sub>(427–986)</sub> | 945 <sub>(733–1,022)</sub> |
 | Scale-ups | 0 | 6 <sub>(5–7)</sub> | 6 <sub>(5–8)</sub> | 6 <sub>(4–6)</sub> |
 | Scale-downs | 0 | 4 <sub>(2–5)</sub> | 3 <sub>(2–5)</sub> | 2 <sub>(0–3)</sub> |
 | Flaps (a scale-up within 120 s of a scale-down) | 0 | 0 | 0 | 0 |

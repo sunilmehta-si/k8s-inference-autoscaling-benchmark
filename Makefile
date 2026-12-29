@@ -40,7 +40,7 @@ define DATASETS
 	  -p instant=hpa-concurrency:up_pods=32,startup=1,sync=1
 endef
 
-results:  ## regenerate every committed dataset from the workloads (a few seconds); git diff shows any change
+results:  ## regenerate the seven datasets with one shared queue (a few seconds); the results- targets have the others
 	$(call DATASETS,results,)
 
 results-pod-queues:  ## the same datasets with a queue per pod, in results/pod-queues

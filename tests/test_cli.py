@@ -1,7 +1,10 @@
 import contextlib
 import io
 import json
+import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -190,6 +193,21 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(((out / "README.md").read_text(), (out / "chart.svg").read_text()), first)
             self.assertEqual(results.read(out)["title"], "smoke")
 
+    def test_the_files_are_utf_8_whatever_the_locale(self):
+        # The report has an en dash in every range: where the locale's encoding is not UTF-8 (a C locale, Windows before
+        # Python 3.15) the command stopped at the README, with runs.json written and no chart, or wrote another encoding.
+        env = {**os.environ, "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONPATH": str(ROOT)}
+        env.pop("PYTHONUTF8", None)
+        with tempfile.TemporaryDirectory() as tmp:
+            named = {**json.loads(Path(SMOKE).read_text()), "name": "smoke-\u00e9t\u00e9"}
+            (Path(tmp) / "w.json").write_text(json.dumps(named, ensure_ascii=False), encoding="utf-8")
+            for command in (["matrix", f"{tmp}/w.json", "-p", "hpa-queue", "--runs", "2", "--out", f"{tmp}/out"], ["report", f"{tmp}/out"]):
+                done = subprocess.run([sys.executable, "-X", "utf8=0", "-m", "inference_autoscaling_bench", *command],
+                                      env=env, capture_output=True, text=True, timeout=120)
+                self.assertEqual((done.returncode, done.stderr), (0, ""), command[0])
+                self.assertIn("Workload [smoke-\u00e9t\u00e9]", (Path(tmp) / "out/README.md").read_text(encoding="utf-8"))
+                self.assertIn("smoke-\u00e9t\u00e9", (Path(tmp) / "out/chart.svg").read_text(encoding="utf-8"))
+
     def test_a_last_period_shorter_than_the_others_has_its_own_rate(self):
         from inference_autoscaling_bench.workload import Request
         arrivals = [Request(i, 0.5 + i, 1, 1) for i in range(40)]   # one a second for 40 s: 15 s, 15 s, then 10 s
@@ -288,6 +306,31 @@ class ClusterDocResultsTests(unittest.TestCase):
         code, out, _ = run_cli(*[str(ROOT / a) if a.startswith("results/") else a for a in command])
         self.assertEqual(code, 0)
         self.assertIn("goodput: better on every seed of every dispatch", out)
+
+
+class PolicyDocsTests(unittest.TestCase):
+    def test_the_security_page_names_the_commands_that_reach_the_network(self):
+        # It said the package makes no network calls; the client, the forecaster and the cluster runner all do.
+        text = " ".join((ROOT / "SECURITY.md").read_text().split())
+        self.assertNotIn("makes no network calls", text)
+        for command in ("`iab client`", "`iab forecaster`", "`iab cluster-run`"):
+            self.assertIn(command, text)
+        self.assertIn("refuses any kubectl context but `kind-iab`", text)
+
+
+class MakeTargetDocsTests(unittest.TestCase):
+    def test_a_change_to_the_model_is_told_every_target_that_holds_its_numbers(self):
+        # `make results` was documented as every dataset. It is the seven with one shared queue: a change to a policy that
+        # followed the page left the pod queue, ramp, KEDA and predictive datasets as the old model gave them.
+        makefile = (ROOT / "Makefile").read_text()
+        targets = re.findall(r"^(results[\w-]*):", makefile, re.M)
+        self.assertEqual(len(targets), 6)
+        contributing = (ROOT / "CONTRIBUTING.md").read_text()
+        [command] = re.findall(r"^make (results results-.*)$", contributing, re.M)
+        self.assertEqual(sorted(command.split()), sorted(targets))
+        self.assertIn("iab recompare", contributing)
+        for text in (makefile, contributing, (ROOT / "README.md").read_text()):
+            self.assertNotRegex(text, r"regenerate every (committed )?dataset")
 
 
 class QuickStartVerdictTests(unittest.TestCase):

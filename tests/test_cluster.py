@@ -1,4 +1,5 @@
 import json
+import subprocess
 import time
 import unittest
 
@@ -50,6 +51,20 @@ class GuardTests(unittest.TestCase):
             raise RuntimeError("no kubeconfig")
         with self.assertRaisesRegex(RuntimeError, "refusing to run"):
             cluster.require_context(broken)
+
+
+class KubectlTests(unittest.TestCase):
+    def test_a_kubectl_that_hangs_is_a_failed_call_like_any_other(self):
+        # subprocess's TimeoutExpired is neither a RuntimeError nor an OSError: it went past everything that handles a
+        # kubectl that failed.
+        from unittest import mock
+        hang = mock.Mock(side_effect=subprocess.TimeoutExpired(["kubectl"], 120))
+        with mock.patch.object(cluster.subprocess, "run", hang):
+            with self.assertRaisesRegex(RuntimeError, "kubectl -n iab get job did not answer within 120 s"):
+                cluster.kubectl(["-n", "iab", "get", "job", "client"])
+            self.assertIsNone(cluster.prometheus_value(cluster.kubectl, "sum(x)"))   # unknown, with the pods still counted
+            with self.assertRaisesRegex(RuntimeError, "refusing to run"):
+                cluster.require_context(cluster.kubectl)
 
 
 class CountTests(unittest.TestCase):
@@ -191,6 +206,18 @@ class BuildRunTests(unittest.TestCase):
     def test_the_last_sample_holds_to_the_end_of_the_workload(self):
         run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 3), sample(1020, 3)])
         self.assertAlmostEqual(run.replica_seconds, 3 * 60)
+
+    def test_the_first_sample_holds_back_to_the_start_of_the_workload(self):
+        # The samples before it failed: 3 pods seen first at 20 s cost nothing for the 20 s before.
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1020, 3), sample(1060, 3)])
+        self.assertAlmostEqual(run.replica_seconds, 3 * 60)
+
+    def test_a_run_nobody_sampled_is_refused_not_free(self):
+        # Every sample failed, or the first that worked was after the end: the run cost 0 replica-seconds with a peak of
+        # 0 pods, and beat every other run on cost.
+        for samples in ([], [sample(1075, 4)]):
+            with self.subTest(samples=len(samples)), self.assertRaisesRegex(RuntimeError, "no sample of the pods"):
+                self.build([ok(i, 0.1) for i in range(3)], samples)
 
     def test_samples_after_the_workload_ends_do_not_add_cost(self):
         run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 3), sample(1060, 3), sample(1090, 20)])

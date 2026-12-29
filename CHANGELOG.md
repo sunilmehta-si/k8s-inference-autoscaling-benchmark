@@ -74,6 +74,22 @@ README writes a cost difference that rounds to nothing as 0, not +0.
 - A label with a pipe or a backtick keeps its cell in the report's tables.
 - `iab forecaster --port 99999` is refused in one line, and `iab --help` names the file a matrix writes,
   `runs.json`.
+- The simulation's longest queue counted a request that started at once, so a pool where nobody waited showed 1.
+  Every dataset and every model beside a cluster run is regenerated: `max_queue` is the only field that changes,
+  always by one, and no number in the README or the docs does.
+- A stream cut short before `[DONE]` is a failed request. A server killed in the middle of an answer counted as
+  having answered.
+- `iab cluster-run` refuses a run in which no sample of the pods was taken before the workload ended; it was written
+  as a run that cost nothing. The first sample's count holds back to the start. A kubectl that hangs is a failed
+  call, not a traceback.
+- `iab compare` refuses seeds of one policy, or paths of one signal, that ran with different settings, and `iab
+  verdict` dispatches that did. The same runs beside another policy no longer pass as a second dispatch.
+- `iab recompare` refuses a workload whose objective or duration is not the one the cluster's runs were measured
+  with.
+- `scripts/run.sh` refuses `hpa-` and `predict-` with no signal before anything is deployed.
+- Files are UTF-8 whatever the locale. A 930 s workload is 15.5 minutes in its reports, not 16.
+- Docs: `make results` regenerates seven datasets, and CONTRIBUTING names the commands for the rest. SECURITY.md
+  names the three commands that use the network.
 
 ## [0.9.0] - 2026-12-19
 

@@ -1,5 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 from inference_autoscaling_bench import chart, report
 
@@ -113,6 +114,16 @@ class ChartTests(unittest.TestCase):
     def test_a_static_pool_is_dashed(self):
         d = doc([row("static-4", 1), row("hpa", 1)], labels=("static-4", "hpa"))
         self.assertIn("stroke-dasharray", chart.svg(d))
+
+
+class DurationTests(unittest.TestCase):
+    def test_a_duration_that_is_not_whole_minutes_is_not_rounded_to_one(self):
+        # The 930 s ramp was "16 minutes" in every report on it, and a 20 s workload "0 minutes".
+        from inference_autoscaling_bench import compare, results
+        self.assertEqual([report.minutes(s) for s in (1800.0, 930.0, 60, 20)], ["30", "15.5", "1", "0.3"])
+        root = Path(__file__).resolve().parent.parent / "results"
+        self.assertIn(": 15.5 minutes, about", report.markdown(results.read(root / "ramps/ramp-30")))
+        self.assertIn(", 15.5 minutes, objective", compare.markdown(compare.read(root / "cluster-ramps/ramp-30")))
 
 
 if __name__ == "__main__":
