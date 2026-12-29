@@ -255,7 +255,7 @@ def load_cluster_runs(directory: str | Path) -> list[dict]:
     found: dict[tuple, Path] = {}
     runs = []
     for path in sorted(Path(directory).glob("**/*.json")):
-        run = json.loads(path.read_text())
+        run = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(run, dict) or not isinstance(run.get("summary"), dict) or run["summary"].get("source") != "cluster":
             continue
         # Two dispatches downloaded into one directory give each seed twice: the medians would be over both, and a
@@ -438,9 +438,9 @@ def markdown(doc: dict, workloads: str = "../../workloads") -> str:
 def write(directory: str | Path, doc: dict) -> None:
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "runs.json").write_text(json.dumps(doc, indent=1) + "\n")
-    (directory / "README.md").write_text(markdown(doc, report.workloads_link(directory)))
+    (directory / "runs.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    (directory / "README.md").write_text(markdown(doc, report.workloads_link(directory)), encoding="utf-8")
 
 
 def read(directory: str | Path) -> dict:
-    return json.loads((Path(directory) / "runs.json").read_text())
+    return json.loads((Path(directory) / "runs.json").read_text(encoding="utf-8"))

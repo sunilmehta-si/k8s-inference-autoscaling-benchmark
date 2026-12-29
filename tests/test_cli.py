@@ -1,7 +1,10 @@
 import contextlib
 import io
 import json
+import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -189,6 +192,21 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(((out / "README.md").read_text(), (out / "chart.svg").read_text()), first)
             self.assertEqual(results.read(out)["title"], "smoke")
+
+    def test_the_files_are_utf_8_whatever_the_locale(self):
+        # The report has an en dash in every range: where the locale's encoding is not UTF-8 (a C locale, Windows before
+        # Python 3.15) the command stopped at the README, with runs.json written and no chart, or wrote another encoding.
+        env = {**os.environ, "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONPATH": str(ROOT)}
+        env.pop("PYTHONUTF8", None)
+        with tempfile.TemporaryDirectory() as tmp:
+            named = {**json.loads(Path(SMOKE).read_text()), "name": "smoke-\u00e9t\u00e9"}
+            (Path(tmp) / "w.json").write_text(json.dumps(named, ensure_ascii=False), encoding="utf-8")
+            for command in (["matrix", f"{tmp}/w.json", "-p", "hpa-queue", "--runs", "2", "--out", f"{tmp}/out"], ["report", f"{tmp}/out"]):
+                done = subprocess.run([sys.executable, "-X", "utf8=0", "-m", "inference_autoscaling_bench", *command],
+                                      env=env, capture_output=True, text=True, timeout=120)
+                self.assertEqual((done.returncode, done.stderr), (0, ""), command[0])
+                self.assertIn("Workload [smoke-\u00e9t\u00e9]", (Path(tmp) / "out/README.md").read_text(encoding="utf-8"))
+                self.assertIn("smoke-\u00e9t\u00e9", (Path(tmp) / "out/chart.svg").read_text(encoding="utf-8"))
 
     def test_a_last_period_shorter_than_the_others_has_its_own_rate(self):
         from inference_autoscaling_bench.workload import Request

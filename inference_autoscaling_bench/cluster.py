@@ -290,11 +290,11 @@ def parse_forecaster_log(log: str, start_epoch: float, signal: str) -> tuple[lis
 
 def write(path: str | Path, document: dict) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(document, indent=1) + "\n")
+    Path(path).write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
 
 
 def _job_manifest(seed: int, image: str, timeout_s: int) -> str:
-    template = (Path(__file__).resolve().parent.parent / "deploy" / "client.yaml").read_text()
+    template = (Path(__file__).resolve().parent.parent / "deploy" / "client.yaml").read_text(encoding="utf-8")
     return (template.replace("${SEED}", str(seed)).replace("${IMAGE}", image).replace("${DEADLINE_S}", str(timeout_s)))
 
 

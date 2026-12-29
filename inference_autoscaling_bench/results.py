@@ -45,15 +45,15 @@ def build(title: str, workload: Workload, bounds: Bounds, specs: list[Spec], row
 def write(directory: str | Path, doc: dict) -> None:
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "runs.json").write_text(json.dumps(doc, indent=1) + "\n")
+    (directory / "runs.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
     render(directory, doc)
 
 
 def render(directory: str | Path, doc: dict) -> None:
     directory = Path(directory)
-    (directory / "README.md").write_text(report.markdown(doc, report.workloads_link(directory)))
-    (directory / "chart.svg").write_text(chart.svg(doc))
+    (directory / "README.md").write_text(report.markdown(doc, report.workloads_link(directory)), encoding="utf-8")
+    (directory / "chart.svg").write_text(chart.svg(doc), encoding="utf-8")
 
 
 def read(directory: str | Path) -> dict:
-    return json.loads((Path(directory) / "runs.json").read_text())
+    return json.loads((Path(directory) / "runs.json").read_text(encoding="utf-8"))

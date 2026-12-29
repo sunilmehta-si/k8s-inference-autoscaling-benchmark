@@ -122,7 +122,7 @@ def from_dict(data: dict) -> Workload:
 
 
 def load(path: str | Path) -> Workload:
-    return from_dict(json.loads(Path(path).read_text()))
+    return from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
 def generate(workload: Workload, seed: int) -> list[Request]:
