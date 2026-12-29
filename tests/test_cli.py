@@ -308,6 +308,16 @@ class ClusterDocResultsTests(unittest.TestCase):
         self.assertIn("goodput: better on every seed of every dispatch", out)
 
 
+class PolicyDocsTests(unittest.TestCase):
+    def test_the_security_page_names_the_commands_that_reach_the_network(self):
+        # It said the package makes no network calls; the client, the forecaster and the cluster runner all do.
+        text = " ".join((ROOT / "SECURITY.md").read_text().split())
+        self.assertNotIn("makes no network calls", text)
+        for command in ("`iab client`", "`iab forecaster`", "`iab cluster-run`"):
+            self.assertIn(command, text)
+        self.assertIn("refuses any kubectl context but `kind-iab`", text)
+
+
 class QuickStartVerdictTests(unittest.TestCase):
     def test_the_quick_starts_verdict_line_runs_as_the_shell_expands_it(self):
         readme = (ROOT / "README.md").read_text()
