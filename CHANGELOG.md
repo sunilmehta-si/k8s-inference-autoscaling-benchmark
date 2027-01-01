@@ -90,6 +90,18 @@ README writes a cost difference that rounds to nothing as 0, not +0.
 - Files are UTF-8 whatever the locale. A 930 s workload is 15.5 minutes in its reports, not 16.
 - Docs: `make results` regenerates seven datasets, and CONTRIBUTING names the commands for the rest. SECURITY.md
   names the three commands that use the network.
+- **The forecaster's rate is over 30 s, as documented.** Its looks land a few milliseconds either side of their 15 s
+  slots, and one just inside the window was passed over for the one before it, so about half the rates were over 45 s.
+  The committed predictive cluster runs are of the older forecaster; the docs say so, and their numbers are unchanged.
+- `iab compare` measured the trace's rate in the first seconds of a run over a shorter window than the forecaster had,
+  and reported an exact forecaster as off.
+- A cluster run was lost to one `kubectl get job` that failed or hung, and to one NaN from Prometheus. The poll is
+  asked again, up to six failures in a row; requests Prometheus gave no count of are `null` in the timeline, not 0.
+- A cluster run whose load client passed its deadline says the client failed, not that its log could not be read.
+- `iab verdict` refuses dispatches of one workload name with another duration or objective. The comparison report gives
+  the horizon of a run whose `HORIZON_S` was not one pod startup.
+- `static-2:min=6` is refused: the pool kept 2 pods under a report that said 6. A JSON file cut short is refused by its
+  path.
 
 ## [0.9.0] - 2026-12-19
 
