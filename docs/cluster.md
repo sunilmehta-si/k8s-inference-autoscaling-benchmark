@@ -126,6 +126,10 @@ What it showed, against `hpa-concurrency` on seeds 1 to 3, two dispatches of eac
   predicted, and a shorter tail on every seed of both.
 - **The forecaster:** it saw the arrival rate 7 to 15 s late through Prometheus, failed no look in any of the 12 runs,
   and the HPA read a forecast above the signal in 45% to 55% of its reads.
+- **These runs had an older rate window.** The forecaster's looks land a few milliseconds either side of their 15 s
+  slots, and until 1 January 2027 a look just inside the 30 s window was passed over for the one before it, so its rate
+  was often over 45 s. The goodput and the tails are what was measured with that forecaster; the 7 to 15 s may
+  partly come from the longer window, and a run today can differ.
 
 `iab verdict results/predictive-cluster/ramp-300/dispatch-1 results/predictive-cluster/ramp-300/dispatch-2` applies the
 methodology's rule (better on every seed of every dispatch) to the committed dispatches.
