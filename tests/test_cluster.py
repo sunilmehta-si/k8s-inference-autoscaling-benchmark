@@ -417,6 +417,29 @@ class RunOnClusterTests(unittest.TestCase):
             cluster.run_on_cluster(parse("hpa-concurrency"), tiny_workload(duration=20), 1, "w.json", runner=runner)
         self.assertFalse(any("apply" in call[0] or "delete" in call[0] for call in runner.calls))   # nothing was started
 
+    def test_a_client_that_failed_is_reported_even_when_its_log_is_gone(self):
+        # A job past its deadline has its pod deleted, and the log with it: the run ended on kubectl's "timed out waiting
+        # for the condition", with nothing to say that the client had failed.
+        from inference_autoscaling_bench.spec import parse
+
+        class PastItsDeadline(ScriptedCluster):
+            log = None
+
+            def __call__(self, args, input=None):
+                if args[:4] == ["-n", "iab", "get", "job"]:
+                    return json.dumps({"status": {"failed": 1}})
+                if "logs" in args:
+                    if self.log is None:
+                        raise RuntimeError("kubectl -n iab logs job/client failed: timed out waiting for the condition")
+                    return self.log
+                return super().__call__(args, input)
+        runner = PastItsDeadline([], time.time())
+        with self.assertRaisesRegex(RuntimeError, "the load client failed:\n.*timed out waiting for the condition"):
+            cluster.run_on_cluster(parse("hpa-concurrency"), tiny_workload(duration=20), 1, "w.json", runner=runner, period_s=0.05)
+        runner.log = "replaying\nMemoryError\n"
+        with self.assertRaisesRegex(RuntimeError, "the load client failed:\nreplaying\nMemoryError"):
+            cluster.run_on_cluster(parse("hpa-concurrency"), tiny_workload(duration=20), 1, "w.json", runner=runner, period_s=0.05)
+
     def test_any_other_run_does_not_ask_for_a_forecaster(self):
         document, runner = self.run_policy("hpa-concurrency")
         self.assertNotIn("forecasts", document)

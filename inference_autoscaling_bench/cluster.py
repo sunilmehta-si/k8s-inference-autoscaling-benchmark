@@ -24,7 +24,7 @@ NS = "iab"
 MONITORING_NS = "monitoring"
 SAMPLE_PERIOD_S = 5.0
 KUBECTL_TIMEOUT_S = 120
-FAILED_POLLS = 6            # the job is asked after this many times in a row without an answer before the run is given up
+FAILED_POLLS = 6            # polls of the client job in a row without an answer before the run is given up
 FAILED_LATENCY_S = 3600.0   # a request that got no answer counts as having waited this long: far outside any objective
 
 
@@ -344,7 +344,12 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
         state = wait_for_job(runner, deadline)
     finally:
         samples = collector.stop()
-    log = runner(["-n", NS, "logs", "job/client", "--tail=-1"])
+    try:
+        log = runner(["-n", NS, "logs", "job/client", "--tail=-1"])
+    except RuntimeError as err:
+        if state == "succeeded":
+            raise
+        log = str(err)   # a job past its deadline has its pod deleted, and the log with it
     if state != "succeeded":
         raise RuntimeError(f"the load client {state}:\n{log[-2000:]}")
     start_epoch, results = parse_client_output(log)
