@@ -126,6 +126,16 @@ What it showed, against `hpa-concurrency` on seeds 1 to 3, two dispatches of eac
   predicted, and a shorter tail on every seed of both.
 - **The forecaster:** it saw the arrival rate 7 to 15 s late through Prometheus, failed no look in any of the 12 runs,
   and the HPA read a forecast above the signal in 45% to 55% of its reads.
+- **These runs had an older rate window.** The forecaster's looks land a few milliseconds either side of their 15 s
+  slots, and until 1 January 2027 a look just inside the 30 s window was passed over for the one before it, so its rate
+  was often over 45 s. The goodput and the tails are what was measured with that forecaster; the 7 to 15 s may
+  partly come from the longer window.
+- **The same runs with the fixed forecaster, on 1 January 2027:** on the 300 s ramp more requests in time on 2 of 3 seeds
+  ([run 53102207428](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53102207428)), then on 3 of 3 ([run 53105529276](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53105529276)),
+  so by the rule the gain is not confirmed for it; on the 120 s ramp on 2 of 3
+  ([run 53102217423](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53102217423)), then on none ([run 53106939448](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53106939448)).
+  The tail was shorter on every seed of all four. The medians are in the
+  [README](../README.md#the-forecast-on-the-cluster), read from the runs' logs; their recordings are not committed.
 
 `iab verdict results/predictive-cluster/ramp-300/dispatch-1 results/predictive-cluster/ramp-300/dispatch-2` applies the
 methodology's rule (better on every seed of every dispatch) to the committed dispatches.
@@ -167,8 +177,8 @@ The same command runs KEDA with `-f 'policies=["hpa-queue","keda-queue"]'`: each
 cluster first. The predictive HPA runs beside the HPA it extends with `-f 'policies=["hpa-concurrency","predict-concurrency"]'`;
 each `predict-` run deploys its own forecaster.
 
-A pull request that touches the runner replays the one-minute `smoke` workload through one policy, so the runner is
-proven by the change that could break it.
+A pull request that touches the runner replays the one-minute `smoke` workload through `hpa-concurrency` and
+`predict-concurrency`, so the runner is proven by the change that could break it.
 
 ## What a run records
 
@@ -179,7 +189,8 @@ proven by the change that could break it.
 - `client`: requests sent and answered, how late the client sent the latest requests, and the prompt and output tokens
   requested against the tokens the server counted.
 - `timeline`, `events`, `sampling`: the pods that existed, were ready, were starting, and the running and waiting requests,
-  sampled every 5 s, and every change in the autoscaler's replica count.
+  sampled every 5 s, and every change in the autoscaler's replica count. Requests Prometheus gave no count of at a
+  sample are `null`, not 0.
 - `forecasts`, `hpa_metrics` (a `predict-` run only): each look the forecaster took (the rate it measured, the rate
   ahead and the value it published for the run's signal), its failed looks, and what the HPA read for the signal and the
   forecast at every sample, all on the timeline's clock. `config` also records the horizon.

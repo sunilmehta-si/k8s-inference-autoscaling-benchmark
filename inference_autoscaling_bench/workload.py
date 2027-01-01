@@ -121,8 +121,16 @@ def from_dict(data: dict) -> Workload:
     )
 
 
+def read_json(path: str | Path):
+    """A JSON file's document. One that is not JSON is refused by its name: a command may read a dozen."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except ValueError as err:   # a file cut short, or one that is not UTF-8
+        raise ValueError(f"{path} is not JSON: {err}") from None
+
+
 def load(path: str | Path) -> Workload:
-    return from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+    return from_dict(read_json(path))
 
 
 def generate(workload: Workload, seed: int) -> list[Request]:

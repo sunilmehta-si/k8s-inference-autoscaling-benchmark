@@ -89,6 +89,14 @@ class SampleTests(unittest.TestCase):
         s = cluster.take_sample(FakeKubectl(pods=[pod()], prometheus_down=True))
         self.assertEqual((s.ready, s.running, s.waiting), (1, None, None))
 
+    def test_a_value_that_is_no_count_is_unknown(self):
+        # Prometheus writes NaN and Inf as values. NaN went into the samples and ended the run where its timeline is
+        # built, after the last request: "cannot convert float NaN to integer".
+        for value in (float("nan"), float("inf")):
+            with self.subTest(value=value):
+                s = cluster.take_sample(FakeKubectl(pods=[pod()], running=value, waiting=2.0))
+                self.assertEqual((s.ready, s.running, s.waiting), (1, None, 2.0))
+
     def test_an_empty_prometheus_result_is_zero(self):
         fake = FakeKubectl()
         fake.__class__ = type("Empty", (FakeKubectl,), {"__call__": lambda self, args, input=None:
@@ -246,6 +254,13 @@ class BuildRunTests(unittest.TestCase):
         self.assertEqual(run.max_queue, 250)
         self.assertEqual([row[4] for row in run.timeline], [10, 250, 3])
 
+    def test_a_queue_nobody_could_read_is_not_an_empty_one(self):
+        # Prometheus did not answer for one sample in the middle of a burst: the timeline had the queue at 0 there.
+        unread = cluster.Sample(1020, 2, 0, 0, 2, None, None)
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 2, waiting=250), unread, sample(1040, 2, waiting=260)])
+        self.assertEqual([row[3:] for row in run.timeline], [(0, 250), (None, None), (0, 260)])
+        self.assertEqual(run.max_queue, 260)
+
     def test_it_summarises_with_the_same_function_as_the_simulation(self):
         run = self.build([ok(0, 0.2), ok(1, 3.0), ok(2, 0.4)], [sample(1000, 2), sample(1060, 2)])
         s = summarize(run, self.w)
@@ -277,6 +292,30 @@ class JobTests(unittest.TestCase):
         clock = iter([0.0, 5.0, 11.0, 20.0, 30.0])
         with self.assertRaisesRegex(RuntimeError, "did not finish"):
             cluster.wait_for_job(self.runner_for([{"active": 1}]), 10, sleep=lambda s: None, clock=lambda: next(clock))
+
+
+    def test_waiting_outlives_a_call_that_fails(self):
+        # One kubectl call in the two hundred of a half-hour run that failed, or got no answer, ended the run.
+        answers = [RuntimeError("kubectl get failed: etcdserver: request timed out"), {"active": 1},
+                   BlockingIOError(11, "Resource temporarily unavailable"), "", {"succeeded": 1}]
+
+        def runner(args, input=None):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer if isinstance(answer, str) else json.dumps({"status": answer})
+        self.assertEqual(cluster.wait_for_job(runner, 1000, sleep=lambda s: None), "succeeded")
+        self.assertEqual(answers, [])
+
+    def test_waiting_gives_up_on_a_cluster_that_does_not_come_back(self):
+        calls = []
+
+        def gone(args, input=None):
+            calls.append(args)
+            raise RuntimeError("kubectl get failed: connection refused")
+        with self.assertRaisesRegex(RuntimeError, "connection refused"):
+            cluster.wait_for_job(gone, 10_000, sleep=lambda s: None)
+        self.assertEqual(len(calls), cluster.FAILED_POLLS)
 
 
 class ClientOutputTests(unittest.TestCase):
@@ -392,6 +431,29 @@ class RunOnClusterTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "DOWN_WINDOW_S must be a number, not '5m'"):
             cluster.run_on_cluster(parse("hpa-concurrency"), tiny_workload(duration=20), 1, "w.json", runner=runner)
         self.assertFalse(any("apply" in call[0] or "delete" in call[0] for call in runner.calls))   # nothing was started
+
+    def test_a_client_that_failed_is_reported_even_when_its_log_is_gone(self):
+        # A job past its deadline has its pod deleted, and the log with it: the run ended on kubectl's "timed out waiting
+        # for the condition", with nothing to say that the client had failed.
+        from inference_autoscaling_bench.spec import parse
+
+        class PastItsDeadline(ScriptedCluster):
+            log = None
+
+            def __call__(self, args, input=None):
+                if args[:4] == ["-n", "iab", "get", "job"]:
+                    return json.dumps({"status": {"failed": 1}})
+                if "logs" in args:
+                    if self.log is None:
+                        raise RuntimeError("kubectl -n iab logs job/client failed: timed out waiting for the condition")
+                    return self.log
+                return super().__call__(args, input)
+        runner = PastItsDeadline([], time.time())
+        with self.assertRaisesRegex(RuntimeError, "the load client failed:\n.*timed out waiting for the condition"):
+            cluster.run_on_cluster(parse("hpa-concurrency"), tiny_workload(duration=20), 1, "w.json", runner=runner, period_s=0.05)
+        runner.log = "replaying\nMemoryError\n"
+        with self.assertRaisesRegex(RuntimeError, "the load client failed:\nreplaying\nMemoryError"):
+            cluster.run_on_cluster(parse("hpa-concurrency"), tiny_workload(duration=20), 1, "w.json", runner=runner, period_s=0.05)
 
     def test_any_other_run_does_not_ask_for_a_forecaster(self):
         document, runner = self.run_policy("hpa-concurrency")

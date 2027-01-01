@@ -71,6 +71,23 @@ class RateTests(unittest.TestCase):
         self.assertEqual(arrivals.rate(44, {"a": PodCount(440, 0)}), 10.0)
         self.assertEqual(arrivals.history[0][0], 14)
 
+    def test_a_look_a_moment_after_the_windows_start_is_at_it(self):
+        # Looks 15 s apart by the clock land a few ms to either side of their slots. A look 2 ms inside the window was
+        # passed over for the one before it, and the rate was over 45 s, not 30, on about half the looks of a run.
+        arrivals = Arrivals(window_s=30)
+        arrivals.rate(0, {"a": PodCount(0, 0)})
+        arrivals.rate(15.002, {"a": PodCount(15, 0)})
+        arrivals.rate(30, {"a": PodCount(30, 0)})
+        self.assertAlmostEqual(arrivals.rate(45, {"a": PodCount(315, 0)}), 300 / 29.998)   # the last 30 s, not 315 in 45
+        self.assertEqual(arrivals.history[0][0], 15.002)
+
+    def test_a_look_well_inside_the_window_is_not_its_start(self):
+        arrivals = Arrivals(window_s=30)
+        arrivals.rate(0, {"a": PodCount(0, 0)})
+        arrivals.rate(20, {"a": PodCount(20, 0)})   # the look at 15 s came late, or failed
+        self.assertEqual(arrivals.rate(45, {"a": PodCount(90, 0)}), 2.0)
+        self.assertEqual(arrivals.history[0][0], 0)
+
     def test_requests_already_there_at_the_first_look_are_not_arrivals(self):
         arrivals = Arrivals(window_s=30)
         arrivals.rate(0, {"a": PodCount(1000, 8)})

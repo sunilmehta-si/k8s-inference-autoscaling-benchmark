@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from inference_autoscaling_bench import cli, compare, experiment, report, spec, workload
+from inference_autoscaling_bench import cli, compare, experiment, report, results, spec, workload
 from inference_autoscaling_bench.policies import Bounds
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -133,6 +133,21 @@ class LoadTests(unittest.TestCase):
                 (Path(tmp) / dispatch / "run.json").write_text(json.dumps(cluster_run()))
             with self.assertRaisesRegex(ValueError, "hpa-concurrency seed 1 is in both"):
                 compare.load_cluster_runs(tmp)
+
+    def test_a_run_cut_short_is_refused_by_its_name(self):
+        # One of a dozen downloaded runs, cut short: "Unterminated string starting at: line 1 column 24" named none.
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.json").write_text(json.dumps(cluster_run(seed=1)))
+            (Path(tmp) / "b.json").write_text('{"summary": {"source": "clus')
+            with self.assertRaisesRegex(ValueError, r"b\.json is not JSON: Unterminated string"):
+                compare.load_cluster_runs(tmp)
+            (Path(tmp) / "b.json").write_bytes(b"\xff\xfe")
+            with self.assertRaisesRegex(ValueError, r"b\.json is not JSON: .*utf-8"):
+                compare.load_cluster_runs(tmp)
+            (Path(tmp) / "runs.json").write_text("")
+            for read in (compare.read, results.read):   # iab verdict reads several too
+                with self.assertRaisesRegex(ValueError, r"runs\.json is not JSON"):
+                    read(tmp)
 
     def test_json_that_is_not_a_run_is_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -388,6 +403,20 @@ class PredictCompareTests(unittest.TestCase):
         self.assertNotEqual(got, compare.simulate_like(cluster_run("predict-concurrency", startup=20.0), burst))
 
 
+    def test_the_report_gives_a_horizon_that_is_not_the_pod_startup(self):
+        # HORIZON_S sets it: a run that forecast 90 s ahead was reported as one pod startup, 20 s, ahead.
+        run = cluster_run("predict-concurrency")
+        run["config"]["horizon_s"] = 20.0
+        default = compare.markdown(compare.build("t", SMOKE, [run]))
+        self.assertIn("forecasts the arrival rate one pod startup ahead from", default)
+        self.assertIn("Pods start in 20 s, scale-down window 300 s.\n", default)
+        run["config"]["horizon_s"] = 90.0
+        text = compare.markdown(compare.build("t", SMOKE, [run, cluster_run("hpa-concurrency")]))
+        self.assertIn("forecasts the arrival rate ahead, one pod startup unless its section below says otherwise, from", text)
+        self.assertIn("Pods start in 20 s, scale-down window 300 s, forecast 90 s ahead.\n", text)
+        self.assertIn("Pods start in 20 s, scale-down window 300 s.\n", text)   # the HPA beside it forecasts nothing
+
+
 class PredictHopTests(unittest.TestCase):
     def test_only_the_scraped_model_of_a_predict_run_has_the_hop(self):
         from unittest import mock
@@ -429,6 +458,20 @@ class ForecastCheckTests(unittest.TestCase):
         rows = [[float(x), compare.true_rate(arrivals, x - 20), None, None] for x in range(30, 300, 15)]
         delay, error = compare.rate_delay(rows, arrivals, 300)
         self.assertEqual(delay, 20)
+        self.assertLess(error, 1e-9)
+
+    def test_a_forecaster_that_was_looking_before_the_run_is_held_to_its_whole_window(self):
+        # It is deployed, and read by the HPA, before the first request, so its first looks of the run are over 30 s too:
+        # 5 s in, 15 requests are 0.5 a second to it. The trace's rate was taken over those 5 s, 3 a second, and a
+        # forecaster that measured the rate exactly was reported as off by the difference.
+        from inference_autoscaling_bench.forecaster import Arrivals, PodCount
+        arrivals = [(i + 1) / 3 for i in range(360)]   # 3 a second for 120 s
+        seen, rows = Arrivals(), []
+        for t in range(-60, 121, 5):
+            rate = seen.rate(t, {"a": PodCount(sum(a <= t - 10 for a in arrivals), 0)})   # Prometheus is 10 s behind
+            rows.append([float(t), rate, None, None])
+        delay, error = compare.rate_delay(rows, arrivals, 120)
+        self.assertEqual(delay, 10)
         self.assertLess(error, 1e-9)
 
     def test_too_few_looks_is_none(self):
@@ -529,6 +572,17 @@ class VerdictTests(unittest.TestCase):
             compare.verdict(docs, "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")
         same = [compare.read(ROOT / "results/predictive-cluster/ramp-300" / d) for d in ("dispatch-1", "dispatch-2")]
         self.assertEqual(compare.verdict(same, "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")["verdict"],
+                         "better on every seed of every dispatch")
+
+    def test_dispatches_judged_by_another_objective_are_not_one_comparison(self):
+        # The same workload by name, edited between the two: goodput within 2 s in one and within 4 s in the other.
+        docs = [self.dispatch([(0.89, 0.92), (0.90, 0.91)]), self.dispatch([(0.88, 0.90), (0.89, 0.93)])]
+        for doc, slo in zip(docs, (2.0, 4.0)):
+            doc["workload"] = {"name": "ramp-300", "duration_s": 1200.0, "slo_ttft_s": slo}
+        with self.assertRaisesRegex(ValueError, "slo_ttft_s 2 and 4"):
+            compare.verdict(docs, "predict-concurrency", "hpa-concurrency")
+        docs[1]["workload"]["slo_ttft_s"] = 2.0
+        self.assertEqual(compare.verdict(docs, "predict-concurrency", "hpa-concurrency")["verdict"],
                          "better on every seed of every dispatch")
 
     def test_dispatches_with_other_settings_are_not_one_comparison(self):

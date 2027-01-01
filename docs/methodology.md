@@ -103,6 +103,13 @@ not separate on the 120 s ramp, as the model with the hop had predicted for both
 asked in advance and are reported as found, not claimed as tested: the 95th-percentile TTFT was lower on every seed
 of both dispatches on both ramps, and the forecaster saw the rate 7 to 15 s late through Prometheus.
 
+Found afterwards, on 1 January 2027: the forecaster those runs used often measured the rate over 45 s instead of 30
+([why](cluster.md#the-forecast-beside-the-hpa)). It is fixed; the committed runs are kept as they were measured.
+The same four dispatches were run again with the fixed forecaster, under the same rule. It does not say that the
+forecast helps: on the 300 s ramp `predict-concurrency` was ahead on 2 of 3 seeds and then on 3 of 3, on the 120 s ramp on
+2 and then on none. The 95th-percentile TTFT was again lower on every seed of every dispatch
+([numbers](../README.md#the-forecast-on-the-cluster)).
+
 ## What it cannot tell you
 
 - **Absolute numbers belong to the model.** A p95 of 47 s is what this pod model, this trace and this controller give;

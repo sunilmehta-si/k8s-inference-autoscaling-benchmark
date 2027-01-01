@@ -6,6 +6,7 @@ points at a real cluster cannot be touched by mistake. The unit tests use a fake
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import threading
@@ -24,6 +25,7 @@ NS = "iab"
 MONITORING_NS = "monitoring"
 SAMPLE_PERIOD_S = 5.0
 KUBECTL_TIMEOUT_S = 120
+FAILED_POLLS = 6            # polls of the client job in a row without an answer before the run is given up
 FAILED_LATENCY_S = 3600.0   # a request that got no answer counts as having waited this long: far outside any objective
 
 
@@ -79,7 +81,8 @@ def prometheus_value(runner: Runner, query: str) -> float | None:
     path = f"/api/v1/namespaces/{MONITORING_NS}/services/prometheus:9090/proxy/api/v1/query?query={urllib.parse.quote(query)}"
     try:
         result = json.loads(runner(["get", "--raw", path]))["data"]["result"]
-        return float(result[0]["value"][1]) if result else 0.0
+        value = float(result[0]["value"][1]) if result else 0.0
+        return value if math.isfinite(value) else None   # NaN for 0/0 and Inf for x/0: neither is a count
     except (RuntimeError, ValueError, KeyError, IndexError, TypeError):   # TypeError: an answer of another shape
         return None
 
@@ -187,7 +190,8 @@ def build_run(policy: str, workload: Workload, trace: list[Request], results: li
             peak = max(peak, existing)
             max_queue = max(max_queue, int(sample.waiting or 0))
         if t >= 0:
-            timeline.append((round(t, 1), sample.ready, sample.pending, int(sample.running or 0), int(sample.waiting or 0)))
+            timeline.append((round(t, 1), sample.ready, sample.pending,
+                             *(None if count is None else int(count) for count in (sample.running, sample.waiting))))
         if previous is not None:
             lo, hi = max(previous[0], 0.0), min(t, workload.duration_s)
             if hi > lo:
@@ -248,9 +252,17 @@ def job_state(runner: Runner, name: str = "client") -> str:
 
 def wait_for_job(runner: Runner, timeout_s: float, poll_s: float = 10.0, sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.monotonic) -> str:
+    """The client job's final state. A poll that fails is asked again, as a sample that fails is: only FAILED_POLLS in a
+    row end the wait."""
     deadline = clock() + timeout_s
+    failed = 0
     while True:
-        state = job_state(runner)
+        try:
+            state, failed = job_state(runner), 0
+        except (RuntimeError, OSError, ValueError):   # kubectl failed, could not start, or answered with no JSON
+            state, failed = "running", failed + 1
+            if failed == FAILED_POLLS:
+                raise
         if state != "running":
             return state
         if clock() >= deadline:
@@ -335,7 +347,12 @@ def run_on_cluster(spec, workload: Workload, seed: int, workload_path: Path, ima
         state = wait_for_job(runner, deadline)
     finally:
         samples = collector.stop()
-    log = runner(["-n", NS, "logs", "job/client", "--tail=-1"])
+    try:
+        log = runner(["-n", NS, "logs", "job/client", "--tail=-1"])
+    except RuntimeError as err:
+        if state == "succeeded":
+            raise
+        log = str(err)   # a job past its deadline has its pod deleted, and the log with it
     if state != "succeeded":
         raise RuntimeError(f"the load client {state}:\n{log[-2000:]}")
     start_epoch, results = parse_client_output(log)

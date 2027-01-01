@@ -13,8 +13,8 @@ Keys: target, down (scale-down window, s), up_window (s), tolerance, up_pods, up
 predictive policy; horizon (s ahead, the pod startup by default), alpha, beta (the forecaster's weights), floor (hpa,
 the default: never fewer pods than the HPA asks for; none: the forecast alone) and hop (seconds before a forecast reaches
 the controller, as when Prometheus scrapes the forecaster on the cluster; 0 by default) for a predictive policy only; startup
-(seconds before a new pod is ready), min (the fewest pods, the standing headroom) and sync (seconds between the
-autoscaler's decisions) for any policy, route (`central`, the default: one shared queue; `pod`: each request is
+(seconds before a new pod is ready) and sync (seconds between the autoscaler's decisions) for any policy, min (the fewest
+pods, the standing headroom) for any but a static pool, whose size is its N; route (`central`, the default: one shared queue; `pod`: each request is
 sent to a random ready pod when it arrives and waits in that pod's own queue, as behind a Kubernetes Service), lag
 (seconds: the autoscaler acts on the signal as it was that long ago, as when it reads it through Prometheus) and scrape
 (seconds: each pod is scraped at that interval at its own offset, a rule evaluated at that interval at its own offset
@@ -102,10 +102,12 @@ def parse(text: str, base: Replica = Replica()) -> Spec:
     label = label or (body if options else kind)
     if kind.startswith("static-"):
         if params:
-            raise ValueError(f"a static pool takes no options besides startup, min, sync, route, lag, scrape and starting, not {', '.join(params)}")
+            raise ValueError(f"a static pool takes no options besides startup, sync, route, lag, scrape and starting, not {', '.join(params)}")
         size = _number(int, "pool size", kind[len("static-"):])
         if size < 1:
             raise ValueError("a static pool needs at least one pod")
+        if minimum is not None:   # it was read and did nothing: the pool kept N pods under a report that said min
+            raise ValueError(f"a static pool is always {size} pods, so min does nothing: use static-{minimum} for {minimum}")
         return Spec(label, text, lambda: Static(size), replica, minimum, sync, pod_queues, lag, scrape,
                     starting_running)
     external = kind.startswith(("keda-", "external-"))

@@ -318,6 +318,10 @@ class KedaTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/cluster-run.yml").read_text()
         self.assertIn("""fromJSON(inputs.policies || '["hpa-concurrency","predict-concurrency"]')""", text)
         self.assertIn("kubectl -n iab logs deployment/forecaster", text)
+        # docs/cluster.md said "through one policy" in one place, and named predict-concurrency alone in another
+        docs = " ".join((ROOT / "docs/cluster.md").read_text().split())
+        self.assertIn("replays the one-minute `smoke` workload through `hpa-concurrency` and `predict-concurrency`", docs)
+        self.assertNotIn("workload through one policy", docs)
 
     def test_keda_asks_the_same_prometheus(self):
         for path in (DEPLOY / "keda").glob("*.yaml"):

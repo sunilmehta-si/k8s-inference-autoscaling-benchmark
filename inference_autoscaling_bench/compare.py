@@ -19,7 +19,7 @@ from . import report
 from .experiment import run_matrix
 from .policies import Bounds
 from .spec import parse
-from .workload import Workload, generate
+from .workload import Workload, generate, read_json
 
 METRICS_LAG_S = 30.0   # scrape interval + rule evaluation interval in deploy/monitoring.yaml
 SCRAPE_S = 15.0        # the scrape interval, which is also the rule evaluation interval, in deploy/monitoring.yaml
@@ -121,10 +121,11 @@ def keda_section(doc: dict) -> list[str]:
     return [line for challenger, baseline in MATCHUPS for line in matchup_section(doc, challenger, baseline)]
 
 
-def true_rate(arrivals: list[float], t: float, window_s: float = 30.0) -> float:
+def true_rate(arrivals: list[float], t: float, window_s: float = 30.0, since: float = 0.0) -> float:
     """Requests per second that arrived in the window before second `t`, from the trace: what the forecaster's measured
-    rate would be with no metrics path at all."""
-    span = min(t, window_s)
+    rate would be with no metrics path at all. Looks that began at second `since` have no more than `t - since` seconds
+    to measure over."""
+    span = min(t - since, window_s)
     if span <= 0:
         return 0.0
     return sum(1 for a in arrivals if t - span < a <= t) / span
@@ -134,13 +135,17 @@ def rate_delay(rows: list[list], arrivals: list[float], duration_s: float, max_d
                window_s: float = 30.0) -> tuple[int, float] | None:
     """How far the forecaster's measured rate trails the trace: the delay in whole seconds (0 to max_delay_s) at which
     the trace's own trailing rate best matches it (least mean absolute difference), and that difference. Only the
-    forecaster's looks within the workload, with a rate, count. None when there are fewer than three."""
+    forecaster's looks within the workload, with a rate, count. None when there are fewer than three.
+
+    The forecaster's first look, the one with no rate, is before the first request, so its window is whole from the
+    start of the workload: seen `delay` late, its looks began `delay` before that first one."""
     looks = [(t, rate) for t, rate, *_ in rows if rate is not None and 0 <= t <= duration_s]
     if len(looks) < 3:
         return None
     best = None
     for delay in range(max_delay_s + 1):
-        error = statistics.mean(abs(rate - true_rate(arrivals, t - delay, window_s)) for t, rate in looks)
+        since = rows[0][0] - delay if rows[0][1] is None else 0.0
+        error = statistics.mean(abs(rate - true_rate(arrivals, t - delay, window_s, since)) for t, rate in looks)
         if best is None or error < best[1] - 1e-12:
             best = (delay, error)
     return best
@@ -218,6 +223,12 @@ def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodpu
     if len(workloads) > 1:
         raise ValueError(f"the dispatches are of different workloads ({', '.join(workloads)}): a claim needs separate "
                          "dispatches of the same comparison")
+    measured = [doc["workload"] for doc in docs if isinstance(doc.get("workload"), dict)]
+    for other in measured[1:]:   # the same name, edited in between: each side was judged by its own objective
+        found = _different_setting(measured[0], other, ("duration_s", "slo_ttft_s"))
+        if found:
+            raise ValueError(f"the dispatches' {workloads[0]} workloads differ: {found}. A claim needs separate dispatches "
+                             "of the same comparison")
     for policy in (baseline, challenger):   # nor is a dispatch with another startup, bounds, window or horizon
         rows = [r for doc in docs for r in doc["rows"] if r["policy"] == policy]
         for row in rows[1:]:
@@ -255,7 +266,7 @@ def load_cluster_runs(directory: str | Path) -> list[dict]:
     found: dict[tuple, Path] = {}
     runs = []
     for path in sorted(Path(directory).glob("**/*.json")):
-        run = json.loads(path.read_text(encoding="utf-8"))
+        run = read_json(path)
         if not isinstance(run, dict) or not isinstance(run.get("summary"), dict) or run["summary"].get("source") != "cluster":
             continue
         # Two dispatches downloaded into one directory give each seed twice: the medians would be over both, and a
@@ -376,6 +387,13 @@ def _diff(cluster: list[float], model: list[float], key: str, fmt) -> str:
     return ("+" if diff > 0 else "") + text
 
 
+def _own_horizon(row: dict) -> float | None:
+    """How far ahead a predict- run forecast, when HORIZON_S set something other than one pod startup; None otherwise."""
+    config = row["config"]
+    horizon = config.get("horizon_s", config["startup_s"])
+    return horizon if row["policy"].startswith("predict-") and horizon != config["startup_s"] else None
+
+
 def markdown(doc: dict, workloads: str = "../../workloads") -> str:
     w = doc["workload"]
     policies = sorted({r["policy"] for r in doc["rows"]})
@@ -397,7 +415,10 @@ def markdown(doc: dict, workloads: str = "../../workloads") -> str:
                 "KEDA's arithmetic on the adapter's path, with the same simulation as a `keda-` run."
                 if any(r["policy"].startswith("external-") for r in doc["rows"]) else "")
              + (" A `predict-` run is the HPA on the signal with a second, external metric beside it: the forecaster's "
-                "pod forecasts the arrival rate one pod startup ahead from what Prometheus holds and publishes the "
+                "pod forecasts the arrival rate "
+                + ("one pod startup ahead" if all(_own_horizon(r) is None for r in doc["rows"])
+                   else "ahead, one pod startup unless its section below says otherwise,")
+                + " from what Prometheus holds and publishes the "
                 "signal's sum scaled by the forecast growth, Prometheus scrapes it and prometheus-adapter serves it; the "
                 "HPA asks for the larger of the two. Its simulation is the model's predictive policy with the same "
                 "horizon; in the scraped model the forecast also reaches the controller one scrape after it is made "
@@ -408,7 +429,8 @@ def markdown(doc: dict, workloads: str = "../../workloads") -> str:
         cfg = rows[0]["config"]
         lines += [f"### `{policy}`", "",
                   f"{len(rows)} {'seed' if len(rows) == 1 else 'seeds'} ({', '.join(str(r['seed']) for r in rows)}). Pods start in {cfg['startup_s']:g} s"
-                  + (f", scale-down window {cfg['down_window_s']:g} s" if autoscaled(policy) else "") + ".", "",
+                  + (f", scale-down window {cfg['down_window_s']:g} s" if autoscaled(policy) else "")
+                  + (f", forecast {ahead:g} s ahead" if (ahead := _own_horizon(rows[0])) is not None else "") + ".", "",
                   "| Metric | Cluster | One shared queue | Queue per pod | Queue per pod, lag | Queue per pod, scraped "
                   "| Cluster minus one queue | Cluster minus queue per pod | Cluster minus queue per pod, lag "
                   "| Cluster minus queue per pod, scraped |",
@@ -443,4 +465,4 @@ def write(directory: str | Path, doc: dict) -> None:
 
 
 def read(directory: str | Path) -> dict:
-    return json.loads((Path(directory) / "runs.json").read_text(encoding="utf-8"))
+    return read_json(Path(directory) / "runs.json")

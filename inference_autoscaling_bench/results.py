@@ -9,7 +9,7 @@ from . import chart, report
 from .policies import Bounds
 from .sim import SYNC_PERIOD_S, Run
 from .spec import Spec
-from .workload import Request, Workload
+from .workload import Request, Workload, read_json
 
 
 def demand_series(trace: list[Request], duration_s: float) -> list[list[float]]:
@@ -56,4 +56,4 @@ def render(directory: str | Path, doc: dict) -> None:
 
 
 def read(directory: str | Path) -> dict:
-    return json.loads((Path(directory) / "runs.json").read_text(encoding="utf-8"))
+    return read_json(Path(directory) / "runs.json")
