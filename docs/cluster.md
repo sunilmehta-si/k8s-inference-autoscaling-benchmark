@@ -167,8 +167,8 @@ The same command runs KEDA with `-f 'policies=["hpa-queue","keda-queue"]'`: each
 cluster first. The predictive HPA runs beside the HPA it extends with `-f 'policies=["hpa-concurrency","predict-concurrency"]'`;
 each `predict-` run deploys its own forecaster.
 
-A pull request that touches the runner replays the one-minute `smoke` workload through one policy, so the runner is
-proven by the change that could break it.
+A pull request that touches the runner replays the one-minute `smoke` workload through `hpa-concurrency` and
+`predict-concurrency`, so the runner is proven by the change that could break it.
 
 ## What a run records
 
