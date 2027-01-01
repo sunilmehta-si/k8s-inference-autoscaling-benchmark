@@ -121,10 +121,11 @@ def keda_section(doc: dict) -> list[str]:
     return [line for challenger, baseline in MATCHUPS for line in matchup_section(doc, challenger, baseline)]
 
 
-def true_rate(arrivals: list[float], t: float, window_s: float = 30.0) -> float:
+def true_rate(arrivals: list[float], t: float, window_s: float = 30.0, since: float = 0.0) -> float:
     """Requests per second that arrived in the window before second `t`, from the trace: what the forecaster's measured
-    rate would be with no metrics path at all."""
-    span = min(t, window_s)
+    rate would be with no metrics path at all. Looks that began at second `since` have no more than `t - since` seconds
+    to measure over."""
+    span = min(t - since, window_s)
     if span <= 0:
         return 0.0
     return sum(1 for a in arrivals if t - span < a <= t) / span
@@ -134,13 +135,17 @@ def rate_delay(rows: list[list], arrivals: list[float], duration_s: float, max_d
                window_s: float = 30.0) -> tuple[int, float] | None:
     """How far the forecaster's measured rate trails the trace: the delay in whole seconds (0 to max_delay_s) at which
     the trace's own trailing rate best matches it (least mean absolute difference), and that difference. Only the
-    forecaster's looks within the workload, with a rate, count. None when there are fewer than three."""
+    forecaster's looks within the workload, with a rate, count. None when there are fewer than three.
+
+    The forecaster's first look, the one with no rate, is before the first request, so its window is whole from the
+    start of the workload: seen `delay` late, its looks began `delay` before that first one."""
     looks = [(t, rate) for t, rate, *_ in rows if rate is not None and 0 <= t <= duration_s]
     if len(looks) < 3:
         return None
     best = None
     for delay in range(max_delay_s + 1):
-        error = statistics.mean(abs(rate - true_rate(arrivals, t - delay, window_s)) for t, rate in looks)
+        since = rows[0][0] - delay if rows[0][1] is None else 0.0
+        error = statistics.mean(abs(rate - true_rate(arrivals, t - delay, window_s, since)) for t, rate in looks)
         if best is None or error < best[1] - 1e-12:
             best = (delay, error)
     return best

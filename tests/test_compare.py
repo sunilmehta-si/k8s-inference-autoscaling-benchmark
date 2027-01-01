@@ -431,6 +431,20 @@ class ForecastCheckTests(unittest.TestCase):
         self.assertEqual(delay, 20)
         self.assertLess(error, 1e-9)
 
+    def test_a_forecaster_that_was_looking_before_the_run_is_held_to_its_whole_window(self):
+        # It is deployed, and read by the HPA, before the first request, so its first looks of the run are over 30 s too:
+        # 5 s in, 15 requests are 0.5 a second to it. The trace's rate was taken over those 5 s, 3 a second, and a
+        # forecaster that measured the rate exactly was reported as off by the difference.
+        from inference_autoscaling_bench.forecaster import Arrivals, PodCount
+        arrivals = [(i + 1) / 3 for i in range(360)]   # 3 a second for 120 s
+        seen, rows = Arrivals(), []
+        for t in range(-60, 121, 5):
+            rate = seen.rate(t, {"a": PodCount(sum(a <= t - 10 for a in arrivals), 0)})   # Prometheus is 10 s behind
+            rows.append([float(t), rate, None, None])
+        delay, error = compare.rate_delay(rows, arrivals, 120)
+        self.assertEqual(delay, 10)
+        self.assertLess(error, 1e-9)
+
     def test_too_few_looks_is_none(self):
         self.assertIsNone(compare.rate_delay([[10.0, 1.0, None, None], [20.0, None, None, None]], [1.0], 60))
 
