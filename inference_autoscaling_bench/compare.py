@@ -223,6 +223,12 @@ def verdict(docs: list[dict], challenger: str, baseline: str, key: str = "goodpu
     if len(workloads) > 1:
         raise ValueError(f"the dispatches are of different workloads ({', '.join(workloads)}): a claim needs separate "
                          "dispatches of the same comparison")
+    measured = [doc["workload"] for doc in docs if isinstance(doc.get("workload"), dict)]
+    for other in measured[1:]:   # the same name, edited in between: each side was judged by its own objective
+        found = _different_setting(measured[0], other, ("duration_s", "slo_ttft_s"))
+        if found:
+            raise ValueError(f"the dispatches' {workloads[0]} workloads differ: {found}. A claim needs separate dispatches "
+                             "of the same comparison")
     for policy in (baseline, challenger):   # nor is a dispatch with another startup, bounds, window or horizon
         rows = [r for doc in docs for r in doc["rows"] if r["policy"] == policy]
         for row in rows[1:]:

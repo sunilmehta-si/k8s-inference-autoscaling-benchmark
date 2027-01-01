@@ -559,6 +559,17 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(compare.verdict(same, "predict-concurrency", "hpa-concurrency", "ttft_p95_ms")["verdict"],
                          "better on every seed of every dispatch")
 
+    def test_dispatches_judged_by_another_objective_are_not_one_comparison(self):
+        # The same workload by name, edited between the two: goodput within 2 s in one and within 4 s in the other.
+        docs = [self.dispatch([(0.89, 0.92), (0.90, 0.91)]), self.dispatch([(0.88, 0.90), (0.89, 0.93)])]
+        for doc, slo in zip(docs, (2.0, 4.0)):
+            doc["workload"] = {"name": "ramp-300", "duration_s": 1200.0, "slo_ttft_s": slo}
+        with self.assertRaisesRegex(ValueError, "slo_ttft_s 2 and 4"):
+            compare.verdict(docs, "predict-concurrency", "hpa-concurrency")
+        docs[1]["workload"]["slo_ttft_s"] = 2.0
+        self.assertEqual(compare.verdict(docs, "predict-concurrency", "hpa-concurrency")["verdict"],
+                         "better on every seed of every dispatch")
+
     def test_dispatches_with_other_settings_are_not_one_comparison(self):
         # Pods that start in 20 s in one dispatch and in 45 s in the other are two experiments, one dispatch each.
         first, second = (compare.read(ROOT / "results/predictive-cluster/ramp-300" / d) for d in ("dispatch-1", "dispatch-2"))
