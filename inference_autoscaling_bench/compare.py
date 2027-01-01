@@ -19,7 +19,7 @@ from . import report
 from .experiment import run_matrix
 from .policies import Bounds
 from .spec import parse
-from .workload import Workload, generate
+from .workload import Workload, generate, read_json
 
 METRICS_LAG_S = 30.0   # scrape interval + rule evaluation interval in deploy/monitoring.yaml
 SCRAPE_S = 15.0        # the scrape interval, which is also the rule evaluation interval, in deploy/monitoring.yaml
@@ -266,7 +266,7 @@ def load_cluster_runs(directory: str | Path) -> list[dict]:
     found: dict[tuple, Path] = {}
     runs = []
     for path in sorted(Path(directory).glob("**/*.json")):
-        run = json.loads(path.read_text(encoding="utf-8"))
+        run = read_json(path)
         if not isinstance(run, dict) or not isinstance(run.get("summary"), dict) or run["summary"].get("source") != "cluster":
             continue
         # Two dispatches downloaded into one directory give each seed twice: the medians would be over both, and a
@@ -465,4 +465,4 @@ def write(directory: str | Path, doc: dict) -> None:
 
 
 def read(directory: str | Path) -> dict:
-    return json.loads((Path(directory) / "runs.json").read_text(encoding="utf-8"))
+    return read_json(Path(directory) / "runs.json")

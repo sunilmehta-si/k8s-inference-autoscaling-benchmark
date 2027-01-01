@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from inference_autoscaling_bench import cli, compare, experiment, report, spec, workload
+from inference_autoscaling_bench import cli, compare, experiment, report, results, spec, workload
 from inference_autoscaling_bench.policies import Bounds
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -133,6 +133,21 @@ class LoadTests(unittest.TestCase):
                 (Path(tmp) / dispatch / "run.json").write_text(json.dumps(cluster_run()))
             with self.assertRaisesRegex(ValueError, "hpa-concurrency seed 1 is in both"):
                 compare.load_cluster_runs(tmp)
+
+    def test_a_run_cut_short_is_refused_by_its_name(self):
+        # One of a dozen downloaded runs, cut short: "Unterminated string starting at: line 1 column 24" named none.
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.json").write_text(json.dumps(cluster_run(seed=1)))
+            (Path(tmp) / "b.json").write_text('{"summary": {"source": "clus')
+            with self.assertRaisesRegex(ValueError, r"b\.json is not JSON: Unterminated string"):
+                compare.load_cluster_runs(tmp)
+            (Path(tmp) / "b.json").write_bytes(b"\xff\xfe")
+            with self.assertRaisesRegex(ValueError, r"b\.json is not JSON: .*utf-8"):
+                compare.load_cluster_runs(tmp)
+            (Path(tmp) / "runs.json").write_text("")
+            for read in (compare.read, results.read):   # iab verdict reads several too
+                with self.assertRaisesRegex(ValueError, r"runs\.json is not JSON"):
+                    read(tmp)
 
     def test_json_that_is_not_a_run_is_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
