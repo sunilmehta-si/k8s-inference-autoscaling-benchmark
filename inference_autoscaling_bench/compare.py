@@ -381,6 +381,13 @@ def _diff(cluster: list[float], model: list[float], key: str, fmt) -> str:
     return ("+" if diff > 0 else "") + text
 
 
+def _own_horizon(row: dict) -> float | None:
+    """How far ahead a predict- run forecast, when HORIZON_S set something other than one pod startup; None otherwise."""
+    config = row["config"]
+    horizon = config.get("horizon_s", config["startup_s"])
+    return horizon if row["policy"].startswith("predict-") and horizon != config["startup_s"] else None
+
+
 def markdown(doc: dict, workloads: str = "../../workloads") -> str:
     w = doc["workload"]
     policies = sorted({r["policy"] for r in doc["rows"]})
@@ -402,7 +409,10 @@ def markdown(doc: dict, workloads: str = "../../workloads") -> str:
                 "KEDA's arithmetic on the adapter's path, with the same simulation as a `keda-` run."
                 if any(r["policy"].startswith("external-") for r in doc["rows"]) else "")
              + (" A `predict-` run is the HPA on the signal with a second, external metric beside it: the forecaster's "
-                "pod forecasts the arrival rate one pod startup ahead from what Prometheus holds and publishes the "
+                "pod forecasts the arrival rate "
+                + ("one pod startup ahead" if all(_own_horizon(r) is None for r in doc["rows"])
+                   else "ahead, one pod startup unless its section below says otherwise,")
+                + " from what Prometheus holds and publishes the "
                 "signal's sum scaled by the forecast growth, Prometheus scrapes it and prometheus-adapter serves it; the "
                 "HPA asks for the larger of the two. Its simulation is the model's predictive policy with the same "
                 "horizon; in the scraped model the forecast also reaches the controller one scrape after it is made "
@@ -413,7 +423,8 @@ def markdown(doc: dict, workloads: str = "../../workloads") -> str:
         cfg = rows[0]["config"]
         lines += [f"### `{policy}`", "",
                   f"{len(rows)} {'seed' if len(rows) == 1 else 'seeds'} ({', '.join(str(r['seed']) for r in rows)}). Pods start in {cfg['startup_s']:g} s"
-                  + (f", scale-down window {cfg['down_window_s']:g} s" if autoscaled(policy) else "") + ".", "",
+                  + (f", scale-down window {cfg['down_window_s']:g} s" if autoscaled(policy) else "")
+                  + (f", forecast {ahead:g} s ahead" if (ahead := _own_horizon(rows[0])) is not None else "") + ".", "",
                   "| Metric | Cluster | One shared queue | Queue per pod | Queue per pod, lag | Queue per pod, scraped "
                   "| Cluster minus one queue | Cluster minus queue per pod | Cluster minus queue per pod, lag "
                   "| Cluster minus queue per pod, scraped |",

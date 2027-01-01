@@ -388,6 +388,20 @@ class PredictCompareTests(unittest.TestCase):
         self.assertNotEqual(got, compare.simulate_like(cluster_run("predict-concurrency", startup=20.0), burst))
 
 
+    def test_the_report_gives_a_horizon_that_is_not_the_pod_startup(self):
+        # HORIZON_S sets it: a run that forecast 90 s ahead was reported as one pod startup, 20 s, ahead.
+        run = cluster_run("predict-concurrency")
+        run["config"]["horizon_s"] = 20.0
+        default = compare.markdown(compare.build("t", SMOKE, [run]))
+        self.assertIn("forecasts the arrival rate one pod startup ahead from", default)
+        self.assertIn("Pods start in 20 s, scale-down window 300 s.\n", default)
+        run["config"]["horizon_s"] = 90.0
+        text = compare.markdown(compare.build("t", SMOKE, [run, cluster_run("hpa-concurrency")]))
+        self.assertIn("forecasts the arrival rate ahead, one pod startup unless its section below says otherwise, from", text)
+        self.assertIn("Pods start in 20 s, scale-down window 300 s, forecast 90 s ahead.\n", text)
+        self.assertIn("Pods start in 20 s, scale-down window 300 s.\n", text)   # the HPA beside it forecasts nothing
+
+
 class PredictHopTests(unittest.TestCase):
     def test_only_the_scraped_model_of_a_predict_run_has_the_hop(self):
         from unittest import mock
