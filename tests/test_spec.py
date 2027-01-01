@@ -253,6 +253,13 @@ class LagTests(unittest.TestCase):
 
 
 class ScrapeOptionTests(unittest.TestCase):
+    def test_a_static_pool_has_no_fewest_pods_of_its_own(self):
+        # static-2:min=6 kept 2 pods, and the report's table gave it 6 as its fewest.
+        with self.assertRaisesRegex(ValueError, "static-6"):
+            spec.parse("static-2:min=6")
+        self.assertEqual(spec.parse("hpa-queue:min=6").min_replicas, 6)
+        self.assertEqual(spec.parse("static-4:startup=10,sync=5").sync_s, 5.0)
+
     def test_scrape_is_parsed_for_an_hpa_and_a_static_pool(self):
         self.assertEqual(spec.parse("hpa-queue:scrape=15").scrape_s, 15.0)
         self.assertEqual(spec.parse("static-4:route=pod,scrape=15").scrape_s, 15.0)
