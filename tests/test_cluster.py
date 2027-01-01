@@ -279,6 +279,30 @@ class JobTests(unittest.TestCase):
             cluster.wait_for_job(self.runner_for([{"active": 1}]), 10, sleep=lambda s: None, clock=lambda: next(clock))
 
 
+    def test_waiting_outlives_a_call_that_fails(self):
+        # One kubectl call in the two hundred of a half-hour run that failed, or got no answer, ended the run.
+        answers = [RuntimeError("kubectl get failed: etcdserver: request timed out"), {"active": 1},
+                   BlockingIOError(11, "Resource temporarily unavailable"), "", {"succeeded": 1}]
+
+        def runner(args, input=None):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer if isinstance(answer, str) else json.dumps({"status": answer})
+        self.assertEqual(cluster.wait_for_job(runner, 1000, sleep=lambda s: None), "succeeded")
+        self.assertEqual(answers, [])
+
+    def test_waiting_gives_up_on_a_cluster_that_does_not_come_back(self):
+        calls = []
+
+        def gone(args, input=None):
+            calls.append(args)
+            raise RuntimeError("kubectl get failed: connection refused")
+        with self.assertRaisesRegex(RuntimeError, "connection refused"):
+            cluster.wait_for_job(gone, 10_000, sleep=lambda s: None)
+        self.assertEqual(len(calls), cluster.FAILED_POLLS)
+
+
 class ClientOutputTests(unittest.TestCase):
     def test_the_last_json_line_is_the_result(self):
         r = ok(0, 0.5).to_dict()

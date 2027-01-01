@@ -24,6 +24,7 @@ NS = "iab"
 MONITORING_NS = "monitoring"
 SAMPLE_PERIOD_S = 5.0
 KUBECTL_TIMEOUT_S = 120
+FAILED_POLLS = 6            # the job is asked after this many times in a row without an answer before the run is given up
 FAILED_LATENCY_S = 3600.0   # a request that got no answer counts as having waited this long: far outside any objective
 
 
@@ -248,9 +249,17 @@ def job_state(runner: Runner, name: str = "client") -> str:
 
 def wait_for_job(runner: Runner, timeout_s: float, poll_s: float = 10.0, sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.monotonic) -> str:
+    """The client job's final state. A poll that fails is asked again, as a sample that fails is: only FAILED_POLLS in a
+    row end the wait."""
     deadline = clock() + timeout_s
+    failed = 0
     while True:
-        state = job_state(runner)
+        try:
+            state, failed = job_state(runner), 0
+        except (RuntimeError, OSError, ValueError):   # kubectl failed, could not start, or answered with no JSON
+            state, failed = "running", failed + 1
+            if failed == FAILED_POLLS:
+                raise
         if state != "running":
             return state
         if clock() >= deadline:
