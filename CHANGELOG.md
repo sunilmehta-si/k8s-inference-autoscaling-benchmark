@@ -93,6 +93,8 @@ README writes a cost difference that rounds to nothing as 0, not +0.
 - **The forecaster's rate is over 30 s, as documented.** Its looks land a few milliseconds either side of their 15 s
   slots, and one just inside the window was passed over for the one before it, so about half the rates were over 45 s.
   The committed predictive cluster runs are of the older forecaster; the docs say so, and their numbers are unchanged.
+  Run again with the fix, two dispatches of each ramp: on the 300 s ramp the predictive HPA served more in time on 5 of 6
+  seeds, so "better on every seed" does not hold for it; on the 120 s ramp on 2 of 6. Its tail was shorter on all 12.
 - `iab compare` measured the trace's rate in the first seconds of a run over a shorter window than the forecaster had,
   and reported an exact forecaster as off.
 - A cluster run was lost to one `kubectl get job` that failed or hung, and to one NaN from Prometheus. The poll is

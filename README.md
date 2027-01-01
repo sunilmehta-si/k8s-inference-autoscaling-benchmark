@@ -43,7 +43,8 @@ first-token objective:
   and mostly for less; on the 30 s ramp the HPA already asks for more pods than its scale-up limit allows, so the
   forecast changes almost nothing, and standing headroom wins ([below](#scaling-ahead-of-the-load)). On the cluster,
   a forecasting controller beside the real HPA served more in time than the HPA on every seed of two dispatches of
-  the five-minute ramp, as the model predicted ([below](#the-forecast-on-the-cluster)).
+  the five-minute ramp, as the model predicted. Run again after a fix to its forecaster, it did on 5 of 6 seeds
+  ([below](#the-forecast-on-the-cluster)).
 - **A shorter scale-down window saves a lot and costs a lot.** A 30 second window cuts cost by 41% and flaps 16 times,
   and goodput falls from 80.3% to 64.1%.
 
@@ -229,6 +230,21 @@ the rule for a claim was fixed with it: better on every seed of two dispatches. 
   7 to 15 s late, and its forecast reached the HPA one scrape after that; the HPA read a forecast above the signal in
   45% to 55% of its reads. Without the hop the model would have predicted a gain on the 120 s ramp in all 8 runs.
   `iab verdict` applies the rule to the committed dispatches.
+
+Those four dispatches ran with a forecaster that often measured the arrival rate over 45 s, not the documented 30
+([why](docs/cluster.md#the-forecast-beside-the-hpa)). With that fixed, the same seeds, two dispatches of each ramp:
+
+| Ramp | Dispatch | `hpa-concurrency` | `predict-concurrency` | Seeds better | TTFT p95, HPA → predictive |
+|---|---|---|---|---|---|
+| 300 s | [1](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53102207428) | 89.8% | 91.6% | 2 of 3 | 4,692 → 3,042 ms |
+| 300 s | [2](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53105529276) | 89.5% | 92.2% | 3 of 3 | 5,426 → 3,400 ms |
+| 120 s | [1](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53102217423) | 79.9% | 85.1% | 2 of 3 | 23,387 → 12,448 ms |
+| 120 s | [2](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53106939448) | 83.5% | 82.4% | 0 of 3 | 30,533 → 17,784 ms |
+
+- **By the rule, the gain on the 300 s ramp is not confirmed for the fixed forecaster.** It served more in time on 5 of
+  6 seeds, by 1.8 and 2.7 points at the median, and 1.2 points less on the sixth; the rule asks for every seed.
+- **The tail was shorter on all 12 seeds,** as in the first four dispatches. On the 120 s ramp goodput does not separate,
+  as before.
 
 ## The cluster stage
 

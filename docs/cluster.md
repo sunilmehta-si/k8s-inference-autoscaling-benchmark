@@ -129,7 +129,13 @@ What it showed, against `hpa-concurrency` on seeds 1 to 3, two dispatches of eac
 - **These runs had an older rate window.** The forecaster's looks land a few milliseconds either side of their 15 s
   slots, and until 1 January 2027 a look just inside the 30 s window was passed over for the one before it, so its rate
   was often over 45 s. The goodput and the tails are what was measured with that forecaster; the 7 to 15 s may
-  partly come from the longer window, and a run today can differ.
+  partly come from the longer window.
+- **The same runs with the fixed forecaster, on 1 January 2027:** on the 300 s ramp more requests in time on 2 of 3 seeds
+  ([run 53102207428](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53102207428)), then on 3 of 3 ([run 53105529276](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53105529276)),
+  so by the rule the gain is not confirmed for it; on the 120 s ramp on 2 of 3
+  ([run 53102217423](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53102217423)), then on none ([run 53106939448](https://github.com/sunilmehta-si/k8s-inference-autoscaling-benchmark/actions/runs/53106939448)).
+  The tail was shorter on every seed of all four. The medians are in the
+  [README](../README.md#the-forecast-on-the-cluster), read from the runs' logs; their recordings are not committed.
 
 `iab verdict results/predictive-cluster/ramp-300/dispatch-1 results/predictive-cluster/ramp-300/dispatch-2` applies the
 methodology's rule (better on every seed of every dispatch) to the committed dispatches.
