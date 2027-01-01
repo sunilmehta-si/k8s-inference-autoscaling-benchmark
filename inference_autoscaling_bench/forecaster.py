@@ -32,6 +32,11 @@ from .policies import scaled
 from .sim import RATE_WINDOW_S
 
 
+# A look this share of the window after the window's start counts as at it: looks a period apart land a few milliseconds
+# to either side of their slots, and the one before would make the window a whole period longer.
+WINDOW_SLACK = 0.05
+
+
 @dataclass(frozen=True)
 class PodCount:
     finished: float     # requests the pod has finished since it started (a counter)
@@ -80,8 +85,8 @@ class Arrivals:
             raise ValueError(f"looks must move forward in time: {t:g} s after {self.history[-1][0]:g} s")
         self.observe(pods)
         self.history.append((t, self.total))
-        # Keep the latest look at or before the window's start: the count over the window starts there.
-        while len(self.history) > 1 and self.history[1][0] <= t - self.window_s:
+        # Keep the latest look at the window's start (within the slack) or before it: the count over the window starts there.
+        while len(self.history) > 1 and self.history[1][0] <= t - self.window_s * (1 - WINDOW_SLACK):
             self.history.popleft()
         start, counted = self.history[0]
         if t == start:
