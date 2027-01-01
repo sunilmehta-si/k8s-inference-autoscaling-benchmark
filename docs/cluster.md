@@ -179,7 +179,8 @@ proven by the change that could break it.
 - `client`: requests sent and answered, how late the client sent the latest requests, and the prompt and output tokens
   requested against the tokens the server counted.
 - `timeline`, `events`, `sampling`: the pods that existed, were ready, were starting, and the running and waiting requests,
-  sampled every 5 s, and every change in the autoscaler's replica count.
+  sampled every 5 s, and every change in the autoscaler's replica count. Requests Prometheus gave no count of at a
+  sample are `null`, not 0.
 - `forecasts`, `hpa_metrics` (a `predict-` run only): each look the forecaster took (the rate it measured, the rate
   ahead and the value it published for the run's signal), its failed looks, and what the HPA read for the signal and the
   forecast at every sample, all on the timeline's clock. `config` also records the horizon.

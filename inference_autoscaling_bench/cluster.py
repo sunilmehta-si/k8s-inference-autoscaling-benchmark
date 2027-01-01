@@ -6,6 +6,7 @@ points at a real cluster cannot be touched by mistake. The unit tests use a fake
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import threading
@@ -80,7 +81,8 @@ def prometheus_value(runner: Runner, query: str) -> float | None:
     path = f"/api/v1/namespaces/{MONITORING_NS}/services/prometheus:9090/proxy/api/v1/query?query={urllib.parse.quote(query)}"
     try:
         result = json.loads(runner(["get", "--raw", path]))["data"]["result"]
-        return float(result[0]["value"][1]) if result else 0.0
+        value = float(result[0]["value"][1]) if result else 0.0
+        return value if math.isfinite(value) else None   # NaN for 0/0 and Inf for x/0: neither is a count
     except (RuntimeError, ValueError, KeyError, IndexError, TypeError):   # TypeError: an answer of another shape
         return None
 
@@ -188,7 +190,8 @@ def build_run(policy: str, workload: Workload, trace: list[Request], results: li
             peak = max(peak, existing)
             max_queue = max(max_queue, int(sample.waiting or 0))
         if t >= 0:
-            timeline.append((round(t, 1), sample.ready, sample.pending, int(sample.running or 0), int(sample.waiting or 0)))
+            timeline.append((round(t, 1), sample.ready, sample.pending,
+                             *(None if count is None else int(count) for count in (sample.running, sample.waiting))))
         if previous is not None:
             lo, hi = max(previous[0], 0.0), min(t, workload.duration_s)
             if hi > lo:

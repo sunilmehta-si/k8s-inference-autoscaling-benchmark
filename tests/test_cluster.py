@@ -89,6 +89,14 @@ class SampleTests(unittest.TestCase):
         s = cluster.take_sample(FakeKubectl(pods=[pod()], prometheus_down=True))
         self.assertEqual((s.ready, s.running, s.waiting), (1, None, None))
 
+    def test_a_value_that_is_no_count_is_unknown(self):
+        # Prometheus writes NaN and Inf as values. NaN went into the samples and ended the run where its timeline is
+        # built, after the last request: "cannot convert float NaN to integer".
+        for value in (float("nan"), float("inf")):
+            with self.subTest(value=value):
+                s = cluster.take_sample(FakeKubectl(pods=[pod()], running=value, waiting=2.0))
+                self.assertEqual((s.ready, s.running, s.waiting), (1, None, 2.0))
+
     def test_an_empty_prometheus_result_is_zero(self):
         fake = FakeKubectl()
         fake.__class__ = type("Empty", (FakeKubectl,), {"__call__": lambda self, args, input=None:
@@ -245,6 +253,13 @@ class BuildRunTests(unittest.TestCase):
         run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 2, waiting=10), sample(1020, 2, waiting=250), sample(1040, 2, waiting=3)])
         self.assertEqual(run.max_queue, 250)
         self.assertEqual([row[4] for row in run.timeline], [10, 250, 3])
+
+    def test_a_queue_nobody_could_read_is_not_an_empty_one(self):
+        # Prometheus did not answer for one sample in the middle of a burst: the timeline had the queue at 0 there.
+        unread = cluster.Sample(1020, 2, 0, 0, 2, None, None)
+        run = self.build([ok(i, 0.1) for i in range(3)], [sample(1000, 2, waiting=250), unread, sample(1040, 2, waiting=260)])
+        self.assertEqual([row[3:] for row in run.timeline], [(0, 250), (None, None), (0, 260)])
+        self.assertEqual(run.max_queue, 260)
 
     def test_it_summarises_with_the_same_function_as_the_simulation(self):
         run = self.build([ok(0, 0.2), ok(1, 3.0), ok(2, 0.4)], [sample(1000, 2), sample(1060, 2)])
