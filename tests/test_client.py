@@ -128,6 +128,15 @@ class RunTests(unittest.TestCase):
             [result] = client.run(server.url, "m", trace((0.0, 5, 2)), lead_s=0.0)
         self.assertTrue(result.ok)
 
+    def test_a_timeout_no_socket_takes_is_refused_before_anything_is_sent(self):
+        # --timeout 0 made every socket non-blocking, so every request of the trace failed, one by one over its half
+        # hour; inf was an OverflowError in each thread, a failure without a reason.
+        with FakeModelServer() as server:
+            for timeout in (0.0, -1.0, float("nan"), float("inf")):
+                with self.subTest(timeout=timeout), self.assertRaisesRegex(ValueError, "timeout must be a positive, finite"):
+                    client.run(server.url, "m", trace((0.0, 5, 1)), timeout=timeout, lead_s=0.0)
+            self.assertEqual(server.requests, [])
+
     def test_a_non_http_endpoint_is_refused(self):
         with self.assertRaises(ValueError):
             client.run("https://example.com", "m", trace((0.0, 5, 1)))

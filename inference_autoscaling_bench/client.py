@@ -143,6 +143,8 @@ def run(url: str, model: str, trace: list[Request], timeout: float = 600.0, lead
     parts = urlsplit(url)
     if parts.scheme != "http" or not parts.hostname:
         raise ValueError(f"endpoint must be an http URL, got {url!r}")
+    if not 0 < timeout <= threading.TIMEOUT_MAX:      # NaN fails it too
+        raise ValueError(f"the timeout must be a positive, finite number of seconds, not {timeout:g}")
     host, port, base = parts.hostname, parts.port or 80, parts.path.rstrip("/")
     results: list[Result | None] = [None] * len(trace)
     start = time.monotonic() + lead_s
