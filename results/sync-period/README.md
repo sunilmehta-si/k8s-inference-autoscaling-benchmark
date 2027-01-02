@@ -6,7 +6,7 @@ Each cell is the median of 8 runs, with the lowest and highest in brackets. Ever
 
 | Policy | Spec | Fewest pods | Pod startup | Decides every |
 |---|---|---|---|---|
-| `static-24` | `static-24` | 2 | 45 s | 15 s |
+| `static-24` | `static-24` | 24 | 45 s | 15 s |
 | `sync-30s` | `sync-30s=hpa-concurrency:up_pods=32,startup=10,sync=30` | 2 | 10 s | 30 s |
 | `sync-15s` | `sync-15s=hpa-concurrency:up_pods=32,startup=10,sync=15` | 2 | 10 s | 15 s |
 | `sync-5s` | `sync-5s=hpa-concurrency:up_pods=32,startup=10,sync=5` | 2 | 10 s | 5 s |

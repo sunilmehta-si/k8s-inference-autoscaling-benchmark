@@ -2,7 +2,9 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from inference_autoscaling_bench import chart, report
+from inference_autoscaling_bench import chart, report, results, spec
+from inference_autoscaling_bench.policies import Bounds
+from tests.helpers import tiny_workload
 
 
 def row(policy, seed, **values):
@@ -52,6 +54,15 @@ class MarkdownTests(unittest.TestCase):
         self.assertIn("Each cell is the median of 3 runs", self.text)
         self.assertIn("| `a` | `a` | 2 | 45 s | 15 s |", self.text)
         self.assertIn("may grow to 8 pods", self.text)
+
+    def test_the_fewest_pods_of_a_static_pool_are_its_size(self):
+        # A static pool has no minimum of its own, so the table gave it the autoscalers' default: static-24, which never
+        # has fewer than 24 pods, was in every dataset as 2.
+        specs = [spec.parse(t) for t in ("static-24", "hpa-concurrency", "warm=hpa-queue:min=6")]
+        rows = [row(s.label, seed) for s in specs for seed in (1, 2)]
+        document = results.build("A test", tiny_workload(), Bounds(), specs, rows, {}, [])
+        self.assertEqual([p["min_replicas"] for p in document["policies"]], [24, 2, 6])
+        self.assertIn("| `static-24` | `static-24` | 24 | 45 s | 15 s |", report.markdown(document))
 
     def test_a_label_with_a_pipe_or_a_backtick_keeps_its_cell(self):
         # A label is free text. A pipe in it split its cell in two, in a code span too, and every column after it in

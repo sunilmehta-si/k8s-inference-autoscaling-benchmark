@@ -15,7 +15,7 @@
    "text": "static-24",
    "startup_s": 45.0,
    "sync_s": 15.0,
-   "min_replicas": 2
+   "min_replicas": 24
   },
   {
    "label": "limit-default",

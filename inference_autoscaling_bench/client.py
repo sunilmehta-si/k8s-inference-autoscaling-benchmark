@@ -80,11 +80,16 @@ def _send(host: str, port: int, base: str, request: Request, model: str, start: 
             result.error = resp.read(300).decode(errors="replace").strip() or resp.reason
             result.e2e_s = round(time.monotonic() - sent, 4)
             return
-        done = False
+        done, heard = False, time.monotonic()
         for raw in resp:
             line = raw.strip()
             if not line.startswith(b"data:"):
+                # Any byte resets the socket's timeout, so a gateway's keep-alive comments kept a request to a stuck
+                # server, and the run with it, waiting for ever.
+                if time.monotonic() - heard > timeout:
+                    raise TimeoutError(f"no data in the stream for {timeout:g} s, only keep-alives")
                 continue
+            heard = time.monotonic()
             data = line[5:].strip()
             if data == b"[DONE]":
                 done = True
@@ -110,6 +115,12 @@ def _send(host: str, port: int, base: str, request: Request, model: str, start: 
                     result.output_chunks += 1
             usage = chunk.get("usage")
             if isinstance(usage, dict):
+                # Stored as it came, a count that was a string was a TypeError in the sums over every request, after the
+                # replay. A count is a whole number or absent.
+                for name in ("prompt_tokens", "completion_tokens"):
+                    count = usage.get(name)
+                    if count is not None and (isinstance(count, bool) or not isinstance(count, int) or count < 0):
+                        raise ValueError(f"a stream event's usage.{name} is not a whole number: {count!r}"[:200])
                 result.prompt_tokens = usage.get("prompt_tokens")
                 result.completion_tokens = usage.get("completion_tokens")
         result.e2e_s = round(time.monotonic() - sent, 4)
@@ -132,6 +143,8 @@ def run(url: str, model: str, trace: list[Request], timeout: float = 600.0, lead
     parts = urlsplit(url)
     if parts.scheme != "http" or not parts.hostname:
         raise ValueError(f"endpoint must be an http URL, got {url!r}")
+    if not 0 < timeout <= threading.TIMEOUT_MAX:      # NaN fails it too
+        raise ValueError(f"the timeout must be a positive, finite number of seconds, not {timeout:g}")
     host, port, base = parts.hostname, parts.port or 80, parts.path.rstrip("/")
     results: list[Result | None] = [None] * len(trace)
     start = time.monotonic() + lead_s

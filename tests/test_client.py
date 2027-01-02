@@ -1,6 +1,6 @@
 import unittest
 
-from inference_autoscaling_bench import client
+from inference_autoscaling_bench import client, cluster
 from inference_autoscaling_bench.workload import Request
 from tests.fakes import FakeModelServer
 
@@ -102,6 +102,40 @@ class RunTests(unittest.TestCase):
         self.assertEqual((result.status, result.output_chunks), (200, 3))
         self.assertFalse(result.ok)
         self.assertIn("ended before [DONE]", result.error)
+
+    def test_a_stream_of_keep_alives_times_out(self):
+        # The timeout was the socket's, which any byte resets: behind a gateway that sends ": keep-alive" comments while
+        # the server is stuck, the request never ended, and the run waits for every request.
+        with FakeModelServer(keepalive_s=3.0) as server:
+            [result] = client.run(server.url, "m", trace((0.0, 5, 1)), timeout=0.5, lead_s=0.0)
+        self.assertFalse(result.ok)
+        self.assertIn("no data in the stream for 0.5 s, only keep-alives", result.error)
+        self.assertLess(result.e2e_s, 2.0)
+        with FakeModelServer(keepalive_s=0.3) as server:         # for less than the timeout they are only a slow start
+            [result] = client.run(server.url, "m", trace((0.0, 5, 1)), timeout=1.5, lead_s=0.0)
+        self.assertTrue(result.ok)
+
+    def test_a_usage_count_that_is_not_a_whole_number_fails_its_request_and_not_the_run(self):
+        # Stored as it came, a string went into client_summary's sums once the whole trace had been replayed.
+        for usage, name in (({"prompt_tokens": "5", "completion_tokens": 2}, "prompt_tokens"),
+                            ({"prompt_tokens": 5, "completion_tokens": [2]}, "completion_tokens"),
+                            ({"prompt_tokens": 5, "completion_tokens": -2}, "completion_tokens")):
+            with self.subTest(usage=usage), FakeModelServer(usage=usage) as server:
+                results = client.run(server.url, "m", trace((0.0, 5, 2)), lead_s=0.0)
+                self.assertEqual(cluster.client_summary(results)["failed"], 1)
+                self.assertIn(f"usage.{name} is not a whole number", results[0].error)
+        with FakeModelServer(usage={"prompt_tokens": 5, "completion_tokens": None}) as server:      # an absent count is fine
+            [result] = client.run(server.url, "m", trace((0.0, 5, 2)), lead_s=0.0)
+        self.assertTrue(result.ok)
+
+    def test_a_timeout_no_socket_takes_is_refused_before_anything_is_sent(self):
+        # --timeout 0 made every socket non-blocking, so every request of the trace failed, one by one over its half
+        # hour; inf was an OverflowError in each thread, a failure without a reason.
+        with FakeModelServer() as server:
+            for timeout in (0.0, -1.0, float("nan"), float("inf")):
+                with self.subTest(timeout=timeout), self.assertRaisesRegex(ValueError, "timeout must be a positive, finite"):
+                    client.run(server.url, "m", trace((0.0, 5, 1)), timeout=timeout, lead_s=0.0)
+            self.assertEqual(server.requests, [])
 
     def test_a_non_http_endpoint_is_refused(self):
         with self.assertRaises(ValueError):

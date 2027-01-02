@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 from . import chart, report
-from .policies import Bounds
+from .policies import Bounds, Static
 from .sim import SYNC_PERIOD_S, Run
 from .spec import Spec
 from .workload import Request, Workload, read_json
@@ -28,6 +28,14 @@ def demand_series(trace: list[Request], duration_s: float) -> list[list[float]]:
     return series
 
 
+def fewest_pods(s: Spec, bounds: Bounds) -> int:
+    """The fewest pods this policy keeps: a static pool's size, its spec's own min=, or the matrix's minimum."""
+    policy = s.make()
+    if isinstance(policy, Static):
+        return policy.replicas
+    return bounds.min_replicas if s.min_replicas is None else s.min_replicas
+
+
 def build(title: str, workload: Workload, bounds: Bounds, specs: list[Spec], rows: list[dict], kept: dict[str, Run],
           first_trace: list[Request]) -> dict:
     return {
@@ -35,7 +43,7 @@ def build(title: str, workload: Workload, bounds: Bounds, specs: list[Spec], row
         "workload": {"name": workload.name, "duration_s": workload.duration_s, "slo_ttft_s": workload.slo_ttft_s},
         "bounds": {"min_replicas": bounds.min_replicas, "max_replicas": bounds.max_replicas},
         "policies": [{"label": s.label, "text": s.text, "startup_s": s.replica.startup_s, "sync_s": s.sync_s,
-                      "min_replicas": bounds.min_replicas if s.min_replicas is None else s.min_replicas} for s in specs],
+                      "min_replicas": fewest_pods(s, bounds)} for s in specs],
         "runs": rows,
         "demand": demand_series(first_trace, workload.duration_s),
         "timelines": {label: [list(row) for row in run.timeline] for label, run in kept.items()},
