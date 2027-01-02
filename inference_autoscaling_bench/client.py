@@ -115,6 +115,12 @@ def _send(host: str, port: int, base: str, request: Request, model: str, start: 
                     result.output_chunks += 1
             usage = chunk.get("usage")
             if isinstance(usage, dict):
+                # Stored as it came, a count that was a string was a TypeError in the sums over every request, after the
+                # replay. A count is a whole number or absent.
+                for name in ("prompt_tokens", "completion_tokens"):
+                    count = usage.get(name)
+                    if count is not None and (isinstance(count, bool) or not isinstance(count, int) or count < 0):
+                        raise ValueError(f"a stream event's usage.{name} is not a whole number: {count!r}"[:200])
                 result.prompt_tokens = usage.get("prompt_tokens")
                 result.completion_tokens = usage.get("completion_tokens")
         result.e2e_s = round(time.monotonic() - sent, 4)

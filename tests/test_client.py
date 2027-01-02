@@ -1,6 +1,6 @@
 import unittest
 
-from inference_autoscaling_bench import client
+from inference_autoscaling_bench import client, cluster
 from inference_autoscaling_bench.workload import Request
 from tests.fakes import FakeModelServer
 
@@ -113,6 +113,19 @@ class RunTests(unittest.TestCase):
         self.assertLess(result.e2e_s, 2.0)
         with FakeModelServer(keepalive_s=0.3) as server:         # for less than the timeout they are only a slow start
             [result] = client.run(server.url, "m", trace((0.0, 5, 1)), timeout=1.5, lead_s=0.0)
+        self.assertTrue(result.ok)
+
+    def test_a_usage_count_that_is_not_a_whole_number_fails_its_request_and_not_the_run(self):
+        # Stored as it came, a string went into client_summary's sums once the whole trace had been replayed.
+        for usage, name in (({"prompt_tokens": "5", "completion_tokens": 2}, "prompt_tokens"),
+                            ({"prompt_tokens": 5, "completion_tokens": [2]}, "completion_tokens"),
+                            ({"prompt_tokens": 5, "completion_tokens": -2}, "completion_tokens")):
+            with self.subTest(usage=usage), FakeModelServer(usage=usage) as server:
+                results = client.run(server.url, "m", trace((0.0, 5, 2)), lead_s=0.0)
+                self.assertEqual(cluster.client_summary(results)["failed"], 1)
+                self.assertIn(f"usage.{name} is not a whole number", results[0].error)
+        with FakeModelServer(usage={"prompt_tokens": 5, "completion_tokens": None}) as server:      # an absent count is fine
+            [result] = client.run(server.url, "m", trace((0.0, 5, 2)), lead_s=0.0)
         self.assertTrue(result.ok)
 
     def test_a_non_http_endpoint_is_refused(self):
