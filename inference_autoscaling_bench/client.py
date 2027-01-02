@@ -80,11 +80,16 @@ def _send(host: str, port: int, base: str, request: Request, model: str, start: 
             result.error = resp.read(300).decode(errors="replace").strip() or resp.reason
             result.e2e_s = round(time.monotonic() - sent, 4)
             return
-        done = False
+        done, heard = False, time.monotonic()
         for raw in resp:
             line = raw.strip()
             if not line.startswith(b"data:"):
+                # Any byte resets the socket's timeout, so a gateway's keep-alive comments kept a request to a stuck
+                # server, and the run with it, waiting for ever.
+                if time.monotonic() - heard > timeout:
+                    raise TimeoutError(f"no data in the stream for {timeout:g} s, only keep-alives")
                 continue
+            heard = time.monotonic()
             data = line[5:].strip()
             if data == b"[DONE]":
                 done = True

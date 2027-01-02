@@ -103,6 +103,18 @@ class RunTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertIn("ended before [DONE]", result.error)
 
+    def test_a_stream_of_keep_alives_times_out(self):
+        # The timeout was the socket's, which any byte resets: behind a gateway that sends ": keep-alive" comments while
+        # the server is stuck, the request never ended, and the run waits for every request.
+        with FakeModelServer(keepalive_s=3.0) as server:
+            [result] = client.run(server.url, "m", trace((0.0, 5, 1)), timeout=0.5, lead_s=0.0)
+        self.assertFalse(result.ok)
+        self.assertIn("no data in the stream for 0.5 s, only keep-alives", result.error)
+        self.assertLess(result.e2e_s, 2.0)
+        with FakeModelServer(keepalive_s=0.3) as server:         # for less than the timeout they are only a slow start
+            [result] = client.run(server.url, "m", trace((0.0, 5, 1)), timeout=1.5, lead_s=0.0)
+        self.assertTrue(result.ok)
+
     def test_a_non_http_endpoint_is_refused(self):
         with self.assertRaises(ValueError):
             client.run("https://example.com", "m", trace((0.0, 5, 1)))

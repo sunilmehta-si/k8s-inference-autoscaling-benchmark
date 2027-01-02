@@ -17,12 +17,13 @@ class FakeModelServer:
 
     `status` makes it answer with that HTTP status and no stream. `tail` is sent as it is after the content chunks, before
     the usage chunk. `cut` closes the connection after `tail`, with no usage chunk and no [DONE], as a server that dies
-    mid-answer does. The bodies it received are kept in `requests`."""
+    mid-answer does. `keepalive_s` sends only keep-alive comments for that long before the first token, as gateways do.
+    The bodies it received are kept in `requests`."""
 
     def __init__(self, first_token_s: float = 0.0, chunk_s: float = 0.0, status: int = 200, chunks: int | None = None,
-                 tail: bytes = b"", cut: bool = False):
+                 tail: bytes = b"", cut: bool = False, keepalive_s: float = 0.0):
         self.first_token_s, self.chunk_s, self.status, self.chunks = first_token_s, chunk_s, status, chunks
-        self.tail, self.cut = tail, cut
+        self.tail, self.cut, self.keepalive_s = tail, cut, keepalive_s
         self.requests: list[dict] = []
         outer = self
 
@@ -41,6 +42,13 @@ class FakeModelServer:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
+                until = time.monotonic() + outer.keepalive_s
+                while time.monotonic() < until:
+                    try:
+                        self.wfile.write(b": keep-alive\n\n")
+                    except OSError:                  # the client gave up
+                        return
+                    time.sleep(0.05)
                 time.sleep(outer.first_token_s)
                 count = outer.chunks if outer.chunks is not None else payload["max_tokens"]
                 for i in range(count):
