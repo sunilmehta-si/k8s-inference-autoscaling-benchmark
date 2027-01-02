@@ -104,6 +104,12 @@ README writes a cost difference that rounds to nothing as 0, not +0.
   the horizon of a run whose `HORIZON_S` was not one pod startup.
 - `static-2:min=6` is refused: the pool kept 2 pods under a report that said 6. A JSON file cut short is refused by its
   path.
+- Client: a stream that sends only keep-alives ends after the timeout. The request, and the run with it, waited for ever.
+- Client: a token count that is not a whole number fails its own request. It was a `TypeError` after the whole replay, and
+  the measurements were lost.
+- Client: a timeout of 0, NaN or infinity is refused before the replay.
+- Reports give a static pool its size as the fewest pods: `static-24` said 2. The cell and `min_replicas` in the 21
+  datasets that have one are regenerated; no measurement changed.
 
 ## [0.9.0] - 2026-12-19
 
